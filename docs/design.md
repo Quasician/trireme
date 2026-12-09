@@ -361,13 +361,28 @@ Definitions (exact wording drafted by Claude; to review):
 
 ## 12. Alternatives considered
 
-> List every significant design decision. For each: what options did you consider, which did you choose, why, and what evidence would make you change your mind?
-> Include at least: synthetic versus real repository, real time versus simulated time, building your own agent loop versus using an existing one, the programming language, and where the benchmark runs (laptop, cloud).
-> For at least two decisions, write the argument for the option you rejected as its strongest supporter would.
+| Decision | Options | Choice | Why | What would change my mind |
+|----------|---------|--------|-----|---------------------------|
+| Codebase | Synthetic; real project; both | Synthetic for sweeps, one small real project for model runs | Control for the sweeps, realism for the confirmation | Results on the real project disagreeing with the synthetic ones |
+| Time | Real time; virtual clock; mixed | Virtual clock everywhere | Exact replay, and scripted and real runs on one scale | The proxy can't hold real agents to virtual-time order reliably |
+| Running agents | Own runner; Google's Scion; Agensh | Google's Scion, with agent CLIs in containers | Real agents (Claude Code, Gemini CLI) in isolated containers, both providers supported | Agent CLIs can't be replayed or resumed deterministically |
+| Repository state | Real Git always; in-memory model; Git server | Two backends: in-memory for scripted sweeps, real Git for model runs | Thousands of cheap scripted runs | The conformance test below finds the backends disagreeing |
+| Language | Python; Rust; Go; TypeScript | Rust for the scheduler and recording proxy; Python for the rest; TypeScript viewer | Rust where determinism and concurrency correctness matter most and where agent-runtime roles look; Python where lab evaluation teams read; TypeScript as in Praxis and Arete | Rust slowing milestone 1 past its estimate |
+| Compute | PC; cloud; both | My own PC only, in Docker under WSL2 | No cloud bill beyond model calls | Real-model runs too slow or too large for the PC |
+| Baseline | Strict serial queue; batched merge queue | Batched merge queue | What teams actually use; a strict serial queue would be a strawman | — |
+| Recording model calls | Agent SDK hooks; recording proxy | Recording proxy | Works with any agent CLI unchanged | — |
 
-| Decision | Options | Choice | Why | What would change your mind |
-|----------|---------|--------|-----|-----------------------------|
-|          |         |        |     |                             |
+**The strongest case for my own agent runner instead of Google's Scion** (drafted by Claude; to review):
+
+A thin runner I own, a loop calling the model API with a handful of tools, would be deterministic by construction. There is no CLI holding hidden state, no container to start, and any run can resume from any step because I control the context. That removes the riskiest assumption in section 11 entirely, costs a few hundred lines, and cuts startup time on every run. Off-the-shelf CLIs also change between versions, which threatens reproducibility.
+
+Why I still chose Scion: the result is more credible if the agents are the ones people actually use. A homemade runner invites the objection that its agents coordinate worse, or better, than Claude Code or Gemini CLI would. If the risk in section 11 proves fatal, the fallback is the thin runner.
+
+**The strongest case for real Git in every run** (drafted by Claude; to review):
+
+One backend means one set of semantics. An in-memory model of a repository can diverge from Git in exactly the cases that matter, such as merge behaviour and rename detection, and every scripted result then carries a caveat. Real Git on a RAM disk may be fast enough for thousands of runs anyway, and keeping two backends in agreement is a permanent tax.
+
+Why I still chose two backends: the headline sweep needs thousands of runs. To answer the objection, a conformance test runs the same scripted workloads on both backends and requires identical outcomes. If it ever fails, the in-memory backend is fixed or dropped.
 
 **Strong answer:** a reader who disagrees with a choice can see that you understood their position.
 
