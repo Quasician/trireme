@@ -6,8 +6,9 @@ A benchmark and harness for measuring how well teams of coding agents work on on
 
 ## Start here
 
-The design doc is the first deliverable: [docs/design.md](docs/design.md). It is a template with prompts and questions in each section, to be filled in before any code is written.
+- [docs/design.md](docs/design.md): the design doc, the first deliverable
+- [docs/build-log.md](docs/build-log.md): dated notes on directing agents while building Trireme
 
-## Layout
+## Licence
 
-- `docs/design.md`: the design doc
+MIT. See [LICENSE](LICENSE).

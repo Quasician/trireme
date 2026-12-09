@@ -1,9 +1,9 @@
 # Trireme: design doc
 
 **Author:** Thomas
-**Status:** Draft, not yet reviewed
+**Status:** Draft. Every section answered; rows marked "drafted by Claude; to review" still need a pass in my own words (M0)
 **Started:** 2026-12-08
-**Last updated:** _fill in_
+**Last updated:** 2026-12-08
 
 Trireme is a benchmark and harness for measuring how well teams of coding agents work on one shared codebase: how fast they land changes, and how long the main branch stays healthy while they do.
 
@@ -22,12 +22,11 @@ Trireme is a benchmark and harness for measuring how well teams of coding agents
 
 ## 1. Summary
 
-_Write this last._
+Coding agents now produce changes faster than merge queues can test them, and how to land concurrent changes while keeping main healthy is an open problem.
 
-> In three sentences: what is the problem, what did you build, and what did you find?
-> If someone reads only this section, what should they remember?
+Trireme is a benchmark and harness that compares six landing strategies, including an adaptive strategy of my own, from 2 to 32 agents across a sweep of overlap rates and test durations, with every run recorded for exact replay and shown as a timeline.
 
-**Your answer:**
+Finding: to come. The prediction is that optimistic landing beats a batched merge queue only when tests are slow and overlap is low.
 
 **Strong answer:** contains one number and no adjectives.
 
@@ -510,16 +509,28 @@ Deliberately faked in phase 1: the agents (scripted), the repository (in-memory)
 
 Most of the code will be written by agents. This section decides where your own understanding has to be complete.
 
-> Which module will you write entirely by hand? Pick the one whose correctness the whole project depends on (the deterministic scheduler and the scorer are the usual candidates). Why that one?
-> Which code will you review line by line even though an agent wrote it? What makes a file belong on that list?
-> Which work is fully delegated (scaffolding, the viewer, glue code, test generation)? What check tells you it is right without reading every line?
-> How will you verify agent-written code: tests you wrote, property checks, replay comparisons, a second agent reviewing? What is your rule for when "the tests pass" is not enough?
-> How will you record what you learn about directing agents on this project? Those notes are material for the write-up, since your own build process is an instance of the problem you are studying.
-> For each section of this doc, could you explain it at a whiteboard with no notes? If not, what do you need to learn?
+**Written by hand:** the adaptive strategy, my own contribution, so the central claim of the project is mine in every detail.
+
+**Reviewed line by line:** none. Agent-written code is checked through the three mechanisms below rather than by reading it.
+
+**Checks beyond "the tests pass":**
+
+- **Invariant checks on every run.** Examples (drafted by Claude; to review): only the landing engine changes main; no change lands without a test result against some base; every revert names the change it reverts; virtual time never goes backwards; the scorer's totals reconcile with the event log.
+- **Replay comparison.** Every run is replayed and must match the original byte for byte, with identical scores.
+- **Second-agent review.** A separate agent reviews each change against this design doc before it merges.
 
 | Area | Written by | Reviewed how | How correctness is checked |
 |------|------------|--------------|----------------------------|
-|      |            |              |                            |
+| Adaptive strategy | Me | — | Invariants, replay, unit tests |
+| Scorer | Agents | Second-agent review | Invariants: totals reconcile with the event log; hand-computed scores for a few tiny runs |
+| Scheduler and virtual clock | Agents | Second-agent review | Invariants on time order; replay byte for byte |
+| Landing strategies other than mine | Agents | Second-agent review | Invariants on landing; replay |
+| Recorder and replay | Agents | Second-agent review | Replay comparison itself |
+| Viewer, scaffolding, glue | Agents | Second-agent review | The demo runs; viewer reads only recordings |
+
+**Build log:** a dated `docs/build-log.md` in the repository, public with the project. Each entry notes what I asked agents to do, what went wrong, and what that says about coordinating agents.
+
+**Known risk of this split:** interviewers will probe how the numbers are computed, and the scorer is on the result-producing path but not read by me. Section 18 lists this as an open question.
 
 **Strong answer:** there is no part of the result-producing path that you could not explain or rewrite yourself.
 
@@ -527,11 +538,18 @@ Most of the code will be written by agents. This section decides where your own 
 
 ## 18. Open questions
 
-> List everything you marked "Open" above. For each: who or what could answer it, and by which milestone does it need an answer?
-
 | Question | How it gets answered | Needed by |
 |----------|----------------------|-----------|
-|          |                      |           |
+| Rows and text marked "drafted by Claude; to review" | Read each, rewrite in my own words, or replace | M0 |
+| Is the source table accurate? | Read each source and tick its row; find at least five more sources | M0 |
+| Is the revert penalty in the primary metric right? | Hand-compute it for three tiny runs and check it ranks strategies sensibly | M1 |
+| Should I read the scorer after all, given every number passes through it? | Decide after M1; it is likely a few hundred lines | M1 |
+| What batch size should the baseline use? | Match GitHub merge queue defaults, then test sensitivity in the sweep | M1 |
+| Which local open-weight model, and can my GPU serve 2 to 4 Claude Code agents usefully? | Try candidates in the clock spike | M4 |
+| Does Google's Scion run on my PC under WSL2? | Install it during the clock spike | M4 |
+| Which real open-source project for phase 2? | Shortlist small Python projects with fast test suites | M5 |
+| Use the Gemini free tier for a confirmation run? | Decide once local-model results exist | M5 |
+| What does my employer's policy require before publishing? | Look up the process; follow it | Before M6 |
 
 ---
 
@@ -540,13 +558,11 @@ Most of the code will be written by agents. This section decides where your own 
 - [ ] Checked my employer's policy on personal and open-source projects, and followed its process before making anything public
 - [ ] Confirmed nothing here draws on confidential or proprietary information from my job
 - [ ] Used only personal equipment, accounts and time
-- [ ] Chosen a licence
+- [x] Chosen a licence: MIT
 - [ ] No keys, tokens or personal data in the repository or in recordings
-- [ ] Decided whether the repository is public, and when
+- [x] Decided whether the repository is public, and when: private until the policy check is done, then public for the write-up
 
-> Is any part of this project close enough to your day job that you should ask before starting, not before publishing?
-
-**Notes:**
+**Notes:** the repository was created public on 2026-12-08 and is to be switched to private until the policy check is done.
 
 ---
 
@@ -557,6 +573,16 @@ Add a dated line each time a decision in this doc changes, with the reason.
 | Date | Decision | Reason |
 |------|----------|--------|
 | 2026-12-08 | Started the design doc | |
+| 2026-12-08 | Headline question: the crossover point | Cheapest to answer well with my resources; one map a reader understands at a glance |
+| 2026-12-08 | Baseline: batched merge queue, not a strict serial queue | A serial queue would be a strawman; teams use batched queues |
+| 2026-12-08 | Build on Google's Scion for running agents | Real agents rather than a homemade runner; fallback is a thin runner of my own |
+| 2026-12-08 | Rust for the scheduler and proxy, Python elsewhere, TypeScript viewer | Rust where determinism matters most; Python for lab readers |
+| 2026-12-08 | $0 budget: scripted agents, then a local model | Keep the project free |
+| 2026-12-08 | Two phases: scripted result in 3 weeks, real agents after | 42 hours can't hold the full plan |
+| 2026-12-08 | Cost measured in tokens, not dollars | All models are free |
+| 2026-12-08 | Branching replay moved to phase 2 | Exact re-run first |
+| 2026-12-08 | Hidden tests added to the diff audit | An audit flags cheating but doesn't prevent it |
+| 2026-12-08 | Licence: MIT; repository private until the policy check | |
 
 ---
 
