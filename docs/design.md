@@ -35,13 +35,35 @@ _Write this last._
 
 ## 2. Problem and motivation
 
-> What goes wrong when many agents change one codebase at the same time? Name at least three distinct kinds of failure, and say at which layer each happens (working files, merge, tests, review, something else).
-> Who has this problem today? What evidence do you have that it is real and not hypothetical?
-> Why is this hard? What makes the obvious fix (a serial merge queue, a global lock, more test machines) insufficient?
-> Why now? What changed in the last year?
-> What is the smallest concrete scenario that shows the problem? Describe it step by step, with two agents and one file if you can.
+**Failures Trireme measures in version one**
 
-**Your answer:**
+| Failure | Layer | What happens |
+|---------|-------|--------------|
+| Merge conflicts | Merge | Two changes touch the same lines and can't both land as written |
+| Semantic breakage | Build and tests | Changes merge cleanly but break the build or tests together |
+| Duplicated work | Task claiming | Two agents solve the same task or build the same helper |
+| Test contention | CI | Test runs queue up, or are spent on changes that are already stale |
+
+**Smallest scenario**
+
+1. Agent A is asked to add retry logic to `client.py`. It reads `utils.py`, which defines `fetch()`, and starts a long inference step.
+2. Meanwhile Agent B renames `fetch()` to `fetch_json()` in `utils.py`, updates every existing caller, passes the tests and lands.
+3. A finishes and adds a new call to `fetch()` in `client.py`. Git merges it with no conflict, because the two changes touched different lines.
+4. Main is now broken: A's new call names a function that no longer exists. Until the next full test run catches it, every change tested on top of main fails for a reason that has nothing to do with it.
+
+**Why the obvious fix isn't enough**
+
+If the full test suite takes T minutes, a strict serial queue lands at most 60/T changes per hour: 4 an hour at 15 minutes, no matter how many agents are producing work.
+
+Batching raises that ceiling, but one bad change fails the whole batch, and finding the culprit costs more test runs. The gain shrinks as the breakage rate rises.
+
+Anthropic reports it could not make the industry-standard global lock on its merge queue work at its volume, and relies on testing after the merge instead.
+
+**Why now**
+
+Agents raised change volume by an order of magnitude in 2026. Anthropic's merged changes went from about 2,500 a day in May to over 30,000 in September and it moved off Git; OpenAI built Pando; GitHub rebuilt its Git storage for agent-scale pushes.
+
+Those systems solve storage and transport. How to land many concurrent changes while keeping main healthy is still open: Anthropic's own write-up leaves the question of what CI means at that rate unanswered.
 
 **Strong answer:** a reader who has never run more than one agent understands the problem from your concrete scenario alone.
 
@@ -49,22 +71,19 @@ _Write this last._
 
 ## 3. Goals and non-goals
 
-> List three to five goals. Each one must be checkable: how would a stranger verify that you met it?
-> What will this project deliberately not do? List at least four non-goals. Think about scale, real-world repositories, model training, production use, and security.
-> Which goal would you drop first if you ran out of time? Which one is the project not worth doing without?
-
 **Goals:**
 
-1.
-2.
-3.
+1. **Strategy comparison (core goal).** Compare at least 3 coordination strategies on the same tasks, from 2 to 32 agents. The project is not worth doing without this one.
+2. **Beat the baseline.** A strategy of my own beats the serial-queue baseline on the primary metric at equal model cost.
+3. **Reproducible runs.** Anyone can replay a published run exactly from its recording, with no model calls.
+4. **Visual replay.** A viewer replays any run as a timeline of main's health, agent by agent.
 
 **Non-goals:**
 
-1.
-2.
-3.
-4.
+1. **Monorepo scale.** No real-world repository at the size of a large company's codebase.
+2. **Model training.** No training or fine-tuning; models are used as they are.
+3. **Production service.** Not a merge service other teams deploy and rely on.
+4. **Malicious agents.** No hardening against agents that act adversarially.
 
 **Strong answer:** the non-goals list is longer than the goals list, and each non-goal is something a reasonable person might have expected you to do.
 
