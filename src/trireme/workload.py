@@ -1,7 +1,7 @@
 """The workload: run configuration, the synthetic repository, and the stream of tasks.
 
-The two difficulty dials from design doc section 7 are `overlap` and `test_minutes`.
-Everything else here is held fixed across a sweep.
+The difficulty dials from design doc section 7 are `overlap`, `test_minutes` and
+`defect_rate`. Everything else here is held fixed across a sweep.
 
 Overlap works through a small hot set of symbols: each time a task picks a symbol to
 work on, it picks from the hot set with probability `overlap`, and from the rest
@@ -23,10 +23,12 @@ class WorkloadConfig:
     # The two dials
     overlap: float = 0.2
     test_minutes: int = 15
+    defect_rate: float = 0.05  # third dial (design doc section 7): 0.01, 0.05, 0.15
     # Varied in sweeps, fixed within a run
     agents: int = 8
     seed: int = 1
     # Held fixed (design doc section 10)
+    max_pending_per_agent: int = 2  # an agent waits at this many changes not yet landed; 0 = no cap
     run_hours: int = 8
     files: int = 20
     symbols_per_file: int = 10
@@ -36,7 +38,6 @@ class WorkloadConfig:
     work_minutes_median: float = 20.0
     work_sigma: float = 0.5
     rework_factor: float = 0.5
-    defect_rate: float = 0.05
     mix_modify: float = 0.5
     mix_add: float = 0.3  # the rest are signature changes
     modify_adds_call: float = 0.5
@@ -47,6 +48,16 @@ class RunConfig:
     workload: WorkloadConfig
     strategy: str
     strategy_params: dict = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        w = self.workload
+        for name in ("overlap", "defect_rate", "hot_fraction"):
+            if not 0.0 <= getattr(w, name) <= 1.0:
+                raise ValueError(f"{name} must be between 0 and 1")
+        if w.test_minutes < 1 or w.agents < 1 or w.run_hours < 1 or w.ci_machines < 1:
+            raise ValueError("test_minutes, agents, run_hours and ci_machines must be at least 1")
+        if w.max_pending_per_agent < 0:
+            raise ValueError("max_pending_per_agent must be 0 (no cap) or more")
 
     def to_json(self) -> dict:
         return {

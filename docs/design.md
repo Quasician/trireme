@@ -24,7 +24,7 @@ Trireme is a benchmark and harness for measuring how well teams of coding agents
 
 Coding agents now produce changes faster than merge queues can test them, and how to land concurrent changes while keeping main healthy is an open problem.
 
-Trireme is a benchmark and harness that compares six landing strategies, including an adaptive strategy of my own, from 2 to 32 agents across a sweep of overlap rates and test durations, with every run recorded for exact replay and shown as a timeline.
+Trireme is a benchmark and harness that compares five landing strategies, including an adaptive strategy of my own, from 2 to 32 agents across a sweep of overlap rates and test durations, with every run recorded for exact replay and shown as a timeline.
 
 Finding: to come. The prediction is that optimistic landing beats a batched merge queue only when tests are slow and overlap is low.
 
@@ -225,14 +225,17 @@ Example tasks (draft, to review):
 | Medium | Rename `fetch()` to `fetch_json()` and update every caller | No reference to `fetch()` remains; all tests pass |
 | Hard | Add a `timeout` parameter to `fetch()` and thread it through every caller to the CLI flag | A test runs the CLI with the flag and checks the timeout reaches the request |
 
-**Difficulty dials:** two, matching the headline question.
+**Difficulty dials:** three. Overlap and test duration match the headline question; the defect rate was added after M1 showed it decides whether optimistic landing is stable.
 
 | Dial | What it controls | Predicted effect of turning it up |
 |------|------------------|-----------------------------------|
 | Overlap rate | Share of concurrent tasks that touch the same files | Favours queued strategies: optimistic landing breaks main more often and pays for bisecting and reverting |
 | Test duration | How long one CI run takes | Favours optimistic strategies: the merge queue's ceiling falls |
+| Defect rate | Chance that a change is broken on its own, before any interaction with other changes. Three levels: 1%, 5% (the headline map) and 15% | Favours queued strategies: optimistic landing only works while breakage arrives more slowly than bisecting and reverting can clear it |
 
-Held fixed in version one: dependency density and flaky-test rate.
+Held fixed in version one: dependency density, flaky-test rate, and each agent's cap of 2 changes waiting to land (an agent at its cap pauses until one lands or comes back). The cap is checked at 1 and with no cap in the pilot cell.
+
+No clean real-world figure for the defect rate was found. One study of failed agent pull requests (Ehsani et al., MSR 2026) attributes 17% of failures to CI or test failures, with 71% of agent PRs merged, which suggests about 5% of agent PRs are closed for failing CI; that counts abandoned PRs, not breakage reaching a merge queue. Phase 2 measures Claude's real rate.
 
 **Main is healthy** when the full test suite passes on main's current head. The scorer computes this from the recording; it is not taken from agents' own claims.
 
@@ -256,16 +259,17 @@ Strategy table (mechanics and the win/lose columns drafted by Claude; to review)
 
 | Strategy | Claiming work | Landing changes | On breakage | Classical analogue | Should win when | Should lose when |
 |----------|---------------|-----------------|-------------|--------------------|-----------------|------------------|
-| Batched merge queue (baseline) | Claim a task from the queue | Queued in order, tested in batches on top of main | Split the failing batch to find the culprit | Serial queue with batching | Tests are fast or overlap is high | Tests are slow and many agents produce work: its ceiling binds |
-| Speculative queue | Claim a task from the queue | Each change tested in parallel, assuming those ahead of it pass | Restart testing for every change behind the failure | Speculative execution, pipelining | Breakage is rare | Breakage is common: one failure wastes all the speculative runs behind it |
-| Optimistic landing | Claim a task from the queue | Lands after a quick check; main is tested after the merge | Bisect main to the culprit and revert it | Optimistic concurrency control | Tests are slow and overlap is low | Overlap is high: main is often broken, and every change tested meanwhile is wasted |
+| Batched merge queue (baseline), modelled on GitHub's | Claim a task from the queue | Queued in order in batches of 4; each batch is tested on top of main and every batch ahead of it, up to 8 batches at once (GitHub's build concurrency) | The head batch failing cancels the tests behind it, which go back in the queue; the failed batch is split in half and retested | Serial queue with batching and speculative pipelining | Tests are fast, overlap is high, or breakage is common | Tests are slow and breakage is rare: the pipeline of 8 batches limits it |
+| Optimistic landing | Claim a task from the queue | Lands after a quick check; main is tested after the merge | Bisect main to the culprit, testing up to 8 points at once, and revert it | Optimistic concurrency control | Tests are slow and overlap is low | Overlap is high: main is often broken, and every change tested meanwhile is wasted |
 | Dependency lanes | Claim a task from the queue | Changes to unrelated parts of the code land through separate parallel queues | As the baseline, within the lane | Partitioned locking, sharding | The code splits into independent areas | Changes cross areas often, or the dependency map is wrong |
 | File locks | Lock every file before editing | Tested alone on main once done | Revert and release the locks | Pessimistic two-phase locking | Overlap is very high, so conflicts are costly | Overlap is moderate: agents spend most of their time waiting |
 | Adaptive (mine) | Claim a task from the queue | Queued or optimistic per area, chosen from live overlap and breakage rates | Depends on the mode of that area | Adaptive concurrency control | Workloads mix calm and contested areas, or shift over a run | Rates swing faster than it can measure them, or switching has a cost it ignores |
 
 **Fairness:** every strategy gets the same tasks, seeds, agents and models, the same number of agents, the same simulated test duration, and the same model budget. Only the landing strategy and the intents setting change between configurations.
 
-**Cost note:** six strategies multiply the experiment grid by six. Scripted sweeps can afford all six; real-model runs may need to cover only the baseline, optimistic landing and adaptive. Section 14 decides.
+**Changed after M1:** the baseline now works like GitHub's merge queue, which tests each group on top of the groups ahead of it, several at once. That makes it a speculative queue, so the separate speculative-queue strategy was dropped, leaving five. Every strategy may use all 8 CI machines; in M1 both used one. Like GitHub's queue, the baseline rejects a change that conflicts with a batch still ahead of it, even if that batch later fails; the change goes back for rework. In the pilot cell, about half the baseline's conflict rejections are of this kind, which is why its conflicts per 100 changes rose from 3.6 in M1 to 13.2.
+
+**Cost note:** five strategies and three defect levels multiply the experiment grid by fifteen. Scripted sweeps can afford all of it; real-model runs may need to cover only the baseline, optimistic landing and adaptive. Section 14 decides.
 
 **Strong answer:** for each strategy you can describe a workload where it should win and one where it should lose.
 
@@ -283,7 +287,7 @@ Definitions (exact wording drafted by Claude; to review):
 
 | Metric | Exact definition | Unit | Better | How it can be gamed, and the guard |
 |--------|------------------|------|--------|------------------------------------|
-| Good changes per hour (primary) | (G − P) ÷ H, where G is the number of good changes, H is the run's simulated hours, and P is the breakage penalty: the minutes main was broken during the run, each counted once and including breakage still open at the end, multiplied by the run's rate of good changes per minute. This equals good changes per hour × main health share. | changes/hour | Higher | Landing trivial changes: tasks are fixed by the workload, so there are none to choose. Landing untested changes: broken time costs in proportion, reverted or not; a regression test checks that never testing scores below the baseline. |
+| Good changes per hour (primary) | (G − P) ÷ H, where G is the number of good changes, H is the run's simulated hours, and P is the breakage penalty: the minutes main was broken during the run, each counted once and including breakage still open at the end, multiplied by the run's rate of good changes per minute. This equals good changes per hour × main health share. | changes/hour | Higher | Landing trivial changes: tasks are fixed by the workload, so there are none to choose. Landing untested changes: broken time costs in proportion, reverted or not; a regression test checks that never testing scores below the baseline in the pilot cell. The guard does not hold everywhere: with 120-minute tests, never testing roughly ties or beats the baseline (section 18). |
 | Main health share | Share of simulated time during which main's full test suite passes | % | Higher | Landing nothing keeps main healthy: always read with the primary metric |
 | Time to recover | Median minutes from main breaking to main healthy again. Breakage still open at the end counts at its length so far, which makes the median a lower bound; the open length is reported separately | minutes | Lower | Reverting everything instantly: caught by the primary metric, since reverted changes earn nothing |
 | Wasted CI | All of a test's minutes if its base was already broken; otherwise its minutes shared equally across the changes it covers, with the share of changes that didn't end good counted as wasted | % of all test minutes | Lower | Running fewer tests: each task's hidden check still decides what counts as good |
@@ -293,7 +297,9 @@ Definitions (exact wording drafted by Claude; to review):
 | Duplicated work | Tasks attempted by more than one agent at the same time | count per 100 tasks | Lower | — |
 | Rework | Rejections and reverts, each sending a task back to be done again | count per 100 changes | Lower | — |
 
-**Headline chart:** test duration on the horizontal axis, overlap rate on the vertical, each cell shaded by which strategy has the highest good changes per hour, with a contour where optimistic landing overtakes the merge queue.
+**Headline chart:** test duration on the horizontal axis, overlap rate on the vertical, each cell shaded by which strategy has the highest good changes per hour, with a contour where optimistic landing overtakes the merge queue. One map per defect level, with 5% as the headline.
+
+**Robustness check:** the same map with only strategies that keep main healthy at least 90% of the time eligible to win, since many teams treat a healthy main as a requirement rather than something to trade. If the two maps agree, the result doesn't depend on the choice of metric.
 
 **Strong answer:** the primary metric cannot be improved by an obviously bad strategy, and you show the check that proves it.
 
@@ -303,15 +309,15 @@ Definitions (exact wording drafted by Claude; to review):
 
 **Independent variables:**
 
-- Landing strategy: the six in section 8
+- Landing strategy: the five in section 8
 - Declared intents: on or off
 - Number of agents: 2, 4, 8, 16, 32 for scripted runs; 2 to 8 for real-agent runs, as the monthly credits allow
-- Overlap rate and test duration: the two difficulty dials, swept as a grid
+- Overlap rate, test duration and defect rate: the three difficulty dials, swept as a grid
 - Model: Claude, at two sizes (phase 2 real-agent runs only)
 
-**Held fixed:** task templates, dependency density, flaky-test rate, the baseline's batch size, and the hardware the simulation runs on.
+**Held fixed:** task templates, dependency density, flaky-test rate, the baseline's batch size (4) and build concurrency (8), optimistic landing's 8 parallel bisect probes, the cap of 2 changes waiting per agent, and the hardware the simulation runs on.
 
-**Runs per configuration and why:** a pilot decides. Run 10 identical repeats of one configuration first, measure the spread, then choose the number of repeats so the 95% interval on good changes per hour is narrower than the smallest difference I'd claim. This is also the first test of the least interesting result in section 4: if the spread is larger than the differences between strategies, the project changes course before more is built.
+**Runs per configuration and why:** a pilot decides, and the M1 pilot settled on 30 seeds per configuration. The method: run 10 identical repeats of one configuration first, measure the spread, then choose the number of repeats so the 95% interval on good changes per hour is narrower than the smallest difference I'd claim. This is also the first test of the least interesting result in section 4: if the spread is larger than the differences between strategies, the project changes course before more is built.
 
 **Smallest difference claimed:** 20% in good changes per hour between two strategies. Anything smaller is reported as no clear difference.
 
@@ -375,7 +381,7 @@ Definitions (exact wording drafted by Claude; to review):
 | Repository state | Real Git always; in-memory model; Git server | Two backends: in-memory for scripted sweeps, real Git for model runs | Thousands of cheap scripted runs | The conformance test below finds the backends disagreeing |
 | Language | Python; Rust; Go; TypeScript | Rust for the scheduler and recording proxy; Python for the rest; TypeScript viewer | Rust where determinism and concurrency correctness matter most and where agent-runtime roles look; Python where lab evaluation teams read; TypeScript as in Praxis and Arete | Rust slowing milestone 1 past its estimate |
 | Compute | PC; cloud; both | My own PC only, in Docker under WSL2 | No cloud bill beyond model calls | Real-model runs too slow or too large for the PC |
-| Baseline | Strict serial queue; batched merge queue | Batched merge queue | What teams actually use; a strict serial queue would be a strawman | — |
+| Baseline | Strict serial queue; one batch at a time; GitHub-style queue testing batches speculatively, several at once | GitHub-style queue | What teams actually use; the other two would be strawmen | — |
 | Recording model calls | Agent SDK hooks; recording proxy | Recording proxy | Works with any agent CLI unchanged | — |
 
 **The strongest case for my own agent runner instead of Google's Scion** (drafted by Claude; to review):
@@ -495,7 +501,7 @@ RUN: timeline
 |-----------|-------|----------------|----------|---------------------|
 | M0 | This doc filled in and reviewed | Every section answered, open questions listed | This week | The design doc |
 | M1 | Scripted core: in-memory repository, task generator, CI simulator, virtual clock, recorder, scorer; the baseline and optimistic landing | One cell of the grid runs end to end over 10 seeds; replay matches the original log byte for byte; noise pilot done | Week 1 | Good changes per hour for two strategies in one cell, with intervals |
-| M2 | All six strategies, including adaptive; the full grid sweep | Crossover map with 95% intervals | Week 2 | The headline map |
+| M2 | All five strategies, including adaptive; the full grid sweep over three dials | Crossover map with 95% intervals | Week 2 | The headline map |
 | M3 | Viewer: map, run timeline, side-by-side runs, polish; draft write-up | The two-minute demo runs | Week 3 | The demo |
 
 Deliberately faked in phase 1: the agents (scripted), the repository (in-memory), and CI (simulated durations).
@@ -551,13 +557,10 @@ Most of the code will be written by agents. This section decides where your own 
 |----------|----------------------|-----------|
 | Rows and text marked "drafted by Claude; to review" | Read each, rewrite in my own words, or replace | M0 |
 | Is the source table accurate? | Read each source and tick its row; find at least five more sources | M0 |
-| Is the new primary metric right? Charging each broken minute once makes it equal good per hour × health share, close to the "healthy throughput" option rejected in section 9 | Confirm, or choose another penalty | M2 |
-| Should the defect rate be a dial, or calibrated? M1 found it decides whether optimistic landing is stable more than overlap or test duration do | Decide before the M2 sweep; phase 2 can measure real agents' rate | M2 |
-| Should strategies use more than one CI machine at a time? In M1 both use one of eight, while GitHub's merge queue can test several batches at once, so the baseline may be handicapped | Decide with the M2 strategies; the speculative queue is the parallel version of the baseline | M2 |
-| Should agents wait when their submitted work piles up? In M1 most of the baseline's submitted changes are still queued at the end, tested hours after their base | Decide before the M2 sweep | M2 |
-| The "base already broken" part of wasted CI never applies to the M1 strategies, which only test on bases they know are healthy. Keep it? | Revisit with the speculative queue and real agents | M2 |
+| Never testing at all ties or beats the baseline when tests take 120 minutes (e.g. 2.93 against 2.26 good changes per hour with 16 agents), with main healthy under 10% of the time. The model charges a broken main only through the health share; agents keep working at full speed on a broken base, which real teams can't. Options: (A) model the cost, e.g. agents can't verify their work while main is broken and must wait or redo it; (B) make the 90% health floor the rule rather than a robustness check; (C) keep the metric and scope the claim. Claude recommends A, as the most realistic | Decide before the M2 sweep | M2 |
+| The "base already broken" part of wasted CI never applies to the M1 strategies, which only test on bases they know are healthy. Keep it? | Revisit with real agents; in the GitHub-style queue, cancelled tests now count as wasted instead | M2 |
 | Should I read the scorer after all, given every number passes through it? | It came out at about 150 lines; decide before M2 | M2 |
-| What batch size should the baseline use? M1 used 4; 8 raised throughput by about 14% | Check GitHub merge queue defaults, then test sensitivity in the sweep | M2 |
+| What batch size should the baseline use? It uses 4, with up to 8 batches in flight; with one batch in flight, size 8 raised throughput by about 14% | Check GitHub merge queue defaults, then test sensitivity in the sweep | M2 |
 | Which two Claude models, and how many runs fit in $100 a month? | Measure tokens per run in the clock spike, then size the grid | M4 |
 | Can I set a spend limit on the linked Console organization as a backstop? | Check the Console once the organization is linked | M4 |
 | Does Google's Scion run on my PC under WSL2? | Install it during the clock spike | M4 |
@@ -606,6 +609,11 @@ Add a dated line each time a decision in this doc changes, with the reason.
 | 2026-12-08 | Time to recover counts breakage still open at the end; semantic breakage counted at landing; wasted CI shared across a test's changes; duplicated work means concurrent attempts, and rework is reported separately | M1 review found each original measure misleading |
 | 2026-12-08 | Not modelled in M1: the diff audit (scripted agents never touch tests), hidden checks (a change's check is its defect flag), flaky tests | They arrive with real agents in phase 2 |
 | 2026-12-08 | Agents never wait for their changes to land, so the queue can grow without limit | A workload choice to revisit: real agents may wait, or a team may cap work in progress |
+| 2026-12-08 | Defect rate becomes a third dial at 1%, 5% and 15%, with 5% for the headline map | M1: it decides whether optimistic landing is stable; no clean real-world figure exists |
+| 2026-12-08 | Baseline modelled on GitHub's merge queue: batches tested on top of those ahead, up to 8 at once; the separate speculative queue dropped | GitHub's queue already works this way; the M1 baseline was weaker than what teams use |
+| 2026-12-08 | Every strategy may use all 8 CI machines; optimistic landing bisects 8 points at once | Same capacity for all, used as a real implementation would |
+| 2026-12-08 | Each agent may have at most 2 changes waiting to land, checked at 1 and with no cap | Real backlogs grow, but not forever; with no cap, results measured backlog size rather than landing |
+| 2026-12-08 | Primary metric confirmed; a map restricted to strategies keeping main healthy 90% of the time is added as a robustness check | Keeps one number for the map while testing whether the result depends on the metric |
 
 ---
 

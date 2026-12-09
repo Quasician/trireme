@@ -13,3 +13,8 @@ Dated notes on directing agents while building Trireme: what I asked for, what w
 - A determinism test runs the same simulation under two Python hash seeds, to catch set iteration order leaking into the event log.
 - The pilot turned up two things the design doc didn't anticipate: the defect rate, a fixed parameter, decides whether optimistic landing is stable; and both strategies as designed use one of eight CI machines. Both are now open questions.
 - A second agent reviewed the code against the design doc before pushing, as section 17 requires. It confirmed the engine and replay held up, and found that the primary metric could be gamed: a strategy that never tests scored three times the baseline. That and six smaller problems were fixed before the push. Lesson: the reviewer earned its place by attacking the metric with a deliberately bad strategy, which the tests written alongside the code never did.
+
+## 2026-12-08: decisions after M1
+
+- Made four decisions (defect rate as a dial, GitHub-style baseline, 8 CI machines for all, cap of 2 waiting changes) and had Claude build them.
+- A second review found no corrupting bug, but showed that never testing at all ties or beats the baseline with 120-minute tests. Left as an open question with a known-failure test. Lesson: results here depend heavily on parameters and modelling choices that were picked, not measured.

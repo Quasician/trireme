@@ -79,7 +79,7 @@ def score_events(events: list[dict]) -> Score:
             attempts.setdefault(task, []).append((began, ev["t"], ev["agent"]))
         elif kind == "reject":
             rejects.append(ev)
-        elif kind == "test_end":
+        elif kind in ("test_end", "test_cancelled"):
             tests.append(ev)
         elif kind == "health":
             health.append(ev)
@@ -139,7 +139,7 @@ def score_events(events: list[dict]) -> Score:
     total_test = sum(t["seconds"] for t in tests)
     wasted = 0.0
     for t in tests:
-        if t["base_broken"] or not t["subject"]:
+        if t["type"] == "test_cancelled" or t["base_broken"] or not t["subject"]:
             wasted += t["seconds"]
         else:
             bad = sum(1 for c in t["subject"] if c not in good_ids)

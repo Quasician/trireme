@@ -149,3 +149,77 @@ def test_verify_reports_a_diverged_recording_instead_of_crashing():
     tampered = [line for line in lines if '"type":"work"' not in line or '"agent":0' not in line]
     result = verify(tampered)
     assert not result.identical and result.error
+
+
+def _events(cfg, name, params):
+    return [json.loads(line) for line in run_simulation(RunConfig(cfg, name, params))]
+
+
+@pytest.mark.parametrize("cap", [1, 2, 3])
+def test_agents_never_exceed_their_cap_of_waiting_changes(cap):
+    cfg = WorkloadConfig(overlap=0.3, test_minutes=30, agents=4, run_hours=4, seed=5, max_pending_per_agent=cap)
+    for name, params in STRATEGIES:
+        waiting: dict[int, set[str]] = {}
+        agent_of: dict[str, int] = {}
+        for ev in _events(cfg, name, params):
+            if ev["type"] == "claim":
+                assert len(waiting.get(ev["agent"], set())) < cap
+            elif ev["type"] == "submit":
+                waiting.setdefault(ev["agent"], set()).add(ev["change"])
+                agent_of[ev["change"]] = ev["agent"]
+            elif ev["type"] in ("land", "reject"):
+                waiting[agent_of[ev["change"]]].discard(ev["change"])
+
+
+def test_without_a_cap_agents_never_wait():
+    cfg = WorkloadConfig(overlap=0.3, test_minutes=30, agents=4, run_hours=4, seed=5, max_pending_per_agent=0)
+    assert not any(ev["type"] == "agent_wait" for ev in _events(cfg, "batched", {}))
+
+
+def _max_running(events):
+    running, peak = set(), 0
+    for ev in events:
+        if ev["type"] == "test_start":
+            running.add(ev["test"])
+        elif ev["type"] in ("test_end", "test_cancelled"):
+            running.discard(ev["test"])
+        peak = max(peak, len(running))
+    return peak
+
+
+def test_merge_queue_tests_several_batches_at_once_and_keeps_main_healthy():
+    cfg = WorkloadConfig(overlap=0.3, test_minutes=30, defect_rate=0.15, agents=8, run_hours=6, seed=2)
+    lines = run_simulation(RunConfig(cfg, "batched", {"batch_size": 2, "concurrency": 4}))
+    events = [json.loads(line) for line in lines]
+    assert _max_running(events) > 1
+    assert any(ev["type"] == "test_cancelled" for ev in events), "a failed head should cancel batches behind it"
+    assert score_lines(lines).main_health_share == 1.0
+    assert verify(lines).identical
+
+
+def test_merge_queue_with_concurrency_one_tests_one_batch_at_a_time():
+    cfg = WorkloadConfig(overlap=0.3, test_minutes=30, agents=8, run_hours=4, seed=2)
+    assert _max_running(_events(cfg, "batched", {"batch_size": 4, "concurrency": 1})) == 1
+
+
+def test_cancelled_test_minutes_count_as_wasted():
+    cfg = WorkloadConfig(overlap=0.3, test_minutes=30, defect_rate=0.15, agents=8, run_hours=6, seed=2)
+    lines = run_simulation(RunConfig(cfg, "batched", {"batch_size": 2, "concurrency": 4}))
+    events = [json.loads(line) for line in lines]
+    cancelled = sum(ev["seconds"] for ev in events if ev["type"] == "test_cancelled")
+    ended = sum(ev["seconds"] for ev in events if ev["type"] == "test_end")
+    assert score_lines(lines).test_minutes == pytest.approx((cancelled + ended) / 60)
+
+
+@pytest.mark.xfail(strict=True, reason="Known M1 limitation, design doc section 18: a broken main costs only through "
+                   "the health share, so with 120-minute tests never testing ties or beats the baseline")
+def test_never_testing_loses_even_with_slow_tests(monkeypatch):
+    from trireme import strategies
+
+    monkeypatch.setitem(strategies.STRATEGIES, "never_tests", _NeverTests)
+    reckless, baseline = [], []
+    for seed in range(1, 6):
+        c = WorkloadConfig(test_minutes=120, agents=16, seed=seed)
+        reckless.append(score_lines(run_simulation(RunConfig(c, "never_tests", {}))).good_per_hour)
+        baseline.append(score_lines(run_simulation(RunConfig(c, "batched", {}))).good_per_hour)
+    assert sum(reckless) < sum(baseline)

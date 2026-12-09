@@ -5,8 +5,8 @@ head after the fact. When a head test fails, a binary search over the unverified
 landings finds the first one whose prefix of main is broken, and that change is
 reverted. Main can be broken for a while; the gain is that landing never waits on CI.
 
-`parallel_probes` sets how many prefixes a bisect step tests at once. 1 is a plain
-binary search, one CI run at a time; k > 1 splits the range into k + 1 parts per step.
+`parallel_probes` sets how many prefixes a bisect step tests at once. The default, 8,
+uses every CI machine; 1 is a plain binary search, one CI run at a time, as in M1.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ class _Bisect:
 class OptimisticLanding(LandingStrategy):
     name = "optimistic"
 
-    def __init__(self, parallel_probes: int = 1) -> None:
+    def __init__(self, parallel_probes: int = 8) -> None:
         if parallel_probes < 1:
             raise ValueError("parallel_probes must be at least 1")
         self.parallel_probes = parallel_probes

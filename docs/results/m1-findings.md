@@ -38,7 +38,28 @@ A second agent reviewed M1 against the design doc. It confirmed that the engine,
 
 It also flagged design-doc mismatches, now recorded in the doc: tie-breaking, the parts not modelled in M1 (diff audit, hidden checks, flaky tests), the unbounded queue, and how reverts work.
 
-## Decisions needed before M2
+## After the decisions
+
+Thomas made four decisions on 2026-12-08 (design doc section 20): the defect rate becomes a third dial; the baseline works like GitHub's merge queue, testing batches on top of those ahead with up to 8 at once; optimistic landing bisects with all 8 machines; and each agent may have at most 2 changes waiting to land. The pilot cell, rerun with those settings over 30 seeds:
+
+| Setting | Batched good/hour | Optimistic good/hour | Optimistic main healthy |
+|---|---|---|---|
+| New defaults: defect 5%, cap 2 | 14.54 | 6.04 | 31.1% |
+| Cap of 1 change waiting | 10.48 | 6.04 | 31.1% |
+| No cap | 14.91 | 6.04 | 31.1% |
+| Defect rate 1% | 17.37 | 15.97 | 79.9% |
+| Defect rate 15% | 7.69 | 1.08 | 6.1% |
+
+- **The realistic baseline is much stronger.** Testing 8 batches at once roughly doubles it: with the cap of 2 and 30 seeds, one batch at a time gives 7.27 good changes per hour and 8 at once gives 14.54. (M1's 6.12 had no cap and 10 seeds.) Its 95% interval is now 12.2% of the mean, inside the 20% bar.
+- **The cap matters for the baseline but not for optimistic landing.** Optimistic landing lands every change at once, so agents never reach the cap; that's why its rows repeat. A cap of 1 costs the baseline about 28% against a cap of 2; removing the cap gains about 3% but raises conflicts from 13.2 to 17.2 per 100 changes, and wasted CI from 34% to 48%.
+- **At a 1% defect rate the two are close** (17.37 against 15.97 in this cell, a 9% gap), so the defect rate dial will move the crossover. At 15%, optimistic landing barely functions.
+- **In this cell, the baseline wins at every defect rate.** This cell has 15-minute tests and low overlap. Whether optimistic landing wins anywhere (research question 1) is for the M2 sweep, which varies test duration.
+
+## Second review, after the decisions
+
+A second agent reviewed the decision changes and found no bug that corrupts results: across 17 extreme configurations, every batch landed exactly the state it was tested on, submission order held, CI machine accounting stayed exact, and every run replayed byte for byte. It found one real problem: **never testing at all ties or beats the baseline when tests take 120 minutes** (with 16 agents, 2.93 against 2.26 good changes per hour, main healthy under 10% of the time). The model lets agents keep working at full speed on a broken main, so a broken main costs only through the health share. That is now an open question for Thomas, with a test marking it as a known failure. Smaller fixes: strategy defaults are now written into every recording, configs are validated, and the doc records that the baseline rejects changes conflicting with batches still ahead of it, as GitHub does.
+
+## Decisions that were needed before M2 (now made)
 
 These are in the design doc's open questions (section 18):
 

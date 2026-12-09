@@ -57,6 +57,8 @@ class Test:
     base_broken: bool
     state: RepoState
     passed: bool | None = None
+    started_at: int | None = None
+    cancelled: bool = False
 
 
 @dataclass
@@ -68,6 +70,7 @@ class Simulation:
     def __post_init__(self) -> None:
         from .strategies import make_strategy
 
+        self.run_config = resolve_params(self.run_config)
         self.cfg = self.run_config.workload
         self.horizon = self.cfg.run_hours * 3600
         self.test_seconds = self.cfg.test_minutes * 60
@@ -89,6 +92,7 @@ class Simulation:
         self.test_count = 0
         self.healthy = True
         self.done = False
+        self.waiting_agents: set[int] = set()  # at their cap of changes waiting to land
 
     # ------------------------------------------------------------------ recording
 
@@ -146,17 +150,39 @@ class Simulation:
         self.pending[change.id] = (change, task)
         self.emit("submit", agent=agent, change=change.id, task=task.id)
         self.strategy.on_submit(change)
-        self._claim(agent)
+        if self._can_start(agent):
+            self._claim(agent)
+        else:
+            self.waiting_agents.add(agent)
+            self.emit("agent_wait", agent=agent)
+
+    def _pending_for(self, agent: int) -> int:
+        return sum(1 for change, _ in self.pending.values() if change.agent == agent)
+
+    def _can_start(self, agent: int) -> bool:
+        cap = self.cfg.max_pending_per_agent
+        return cap <= 0 or self._pending_for(agent) < cap
+
+    def _release(self, change: Change) -> None:
+        """A change left the queue (landed or rejected): its agent may start again."""
+        agent = change.agent
+        if agent in self.waiting_agents and self._can_start(agent):
+            self.waiting_agents.discard(agent)
+            self.emit("agent_resume", agent=agent)
+            self._claim(agent)
 
     # ------------------------------------------------------------------ CI simulator
 
     def _start_test(self, test: Test) -> None:
         self.ci_free -= 1
+        test.started_at = self.now
         self.emit("test_start", test=test.id)
         self.events.push(self.now + self.test_seconds, ("ci_done", test.id))
 
     def _ci_done(self, test_id: str) -> None:
         test = self.tests[test_id]
+        if test.cancelled:
+            return  # its machine was freed when it was cancelled
         test.passed = test.state.healthy()
         self.emit("test_end", test=test.id, label=test.label, passed=test.passed,
                   subject=test.subject, base_broken=test.base_broken, seconds=self.test_seconds)
@@ -178,6 +204,7 @@ class Simulation:
     def _requeue(self, change: Change) -> None:
         self.pending.pop(change.id, None)
         self.requeued.append(self.tasks[change.task_id])
+        self._release(change)
 
     # ------------------------------------------------------------------ Strategy interface
 
@@ -222,6 +249,23 @@ class Simulation:
                   defective=change.defective, broke_main=broke_main,
                   audit_flagged=change.touches_tests)
         self._update_health(f"land {change.id}")
+        self._release(change)
+
+    def cancel_test(self, test_id: str) -> None:
+        """Cancel a test whose result no longer matters, freeing its machine."""
+        test = self.tests[test_id]
+        if test.passed is not None or test.cancelled:
+            raise InvariantViolation(f"cannot cancel {test_id}: already finished or cancelled")
+        test.cancelled = True
+        if test.started_at is None:
+            self.ci_waiting.remove(test)
+            used = 0
+        else:
+            used = self.now - test.started_at
+            self.ci_free += 1
+        self.emit("test_cancelled", test=test.id, label=test.label, subject=test.subject, seconds=used)
+        if test.started_at is not None and self.ci_waiting:
+            self._start_test(self.ci_waiting.popleft())
 
     def revert(self, change_id: str, evidence: list[str]) -> None:
         """Revert a landed change and send its task back for rework."""
@@ -253,6 +297,21 @@ class Simulation:
 
     def _landed_change(self, change_id: str) -> list[Change]:
         return [c for kind, _, c in self.main._ops if kind == "land" and c.id == change_id]
+
+
+def resolve_params(run_config: RunConfig) -> RunConfig:
+    """Fill in the strategy's defaults so every setting is pinned in the recording."""
+    import inspect
+    from dataclasses import replace
+
+    from .strategies import STRATEGIES
+
+    cls = STRATEGIES[run_config.strategy]
+    defaults = {
+        name: p.default for name, p in inspect.signature(cls.__init__).parameters.items()
+        if name != "self" and p.default is not inspect.Parameter.empty
+    }
+    return replace(run_config, strategy_params={**defaults, **run_config.strategy_params})
 
 
 def run_simulation(run_config: RunConfig, policy: AgentPolicy | None = None) -> list[str]:
