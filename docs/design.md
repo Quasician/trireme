@@ -272,16 +272,24 @@ Strategy table (mechanics and the win/lose columns drafted by Claude; to review)
 
 ## 9. Metrics and scoring
 
-> What is the single primary metric? Why that one? What behaviour would maximise it that you would not want, and how do you guard against that?
-> What are the secondary metrics? Consider changes landed per hour, share of time main is healthy, time to recover after a break, wasted test compute, model spend per landed change, and duplicated work.
-> Define each metric precisely enough that two people would compute the same number from the same recording.
-> How do you account for cost? A strategy that wins by spending five times the tokens is a different result from one that wins at equal cost.
-> How do you count a change that landed, broke main and was reverted?
-> What does a good result look like on one chart? Sketch the axes.
+**Primary metric:** good changes per hour. A change is good if it landed, passed its task's automatic check, was not flagged by the diff audit, and was never reverted. Changes that broke main and were reverted count against the score in proportion to how long main stayed broken.
 
-| Metric | Exact definition | Unit | Higher or lower is better | How it can be gamed |
-|--------|------------------|------|---------------------------|---------------------|
-|        |                  |      |                           |                     |
+**Cost:** runs go to completion, and cost per good change is reported next to the primary metric rather than fixed in advance.
+
+Definitions (exact wording drafted by Claude; to review):
+
+| Metric | Exact definition | Unit | Better | How it can be gamed, and the guard |
+|--------|------------------|------|--------|------------------------------------|
+| Good changes per hour (primary) | (G − P) ÷ H, where G is the number of good changes, H is the run's simulated hours, and P is the revert penalty: for each reverted change, the minutes main stayed broken because of it multiplied by the run's rate of good changes per minute | changes/hour | Higher | Landing trivial changes: tasks are fixed by the workload, so there are none to choose. Landing untested changes: reverts score negative. |
+| Main health share | Share of simulated time during which main's full test suite passes | % | Higher | Landing nothing keeps main healthy: always read with the primary metric |
+| Time to recover | Median minutes from main breaking to main healthy again | minutes | Lower | Reverting everything instantly: caught by the primary metric, since reverted changes earn nothing |
+| Wasted CI | Test minutes spent on changes that never landed, or on runs against a base that was already broken | % of all test minutes | Lower | Running fewer tests: each task's automatic check still decides what counts as good |
+| Cost per good change | Total model spend ÷ G | dollars | Lower | Not applicable to scripted runs, which cost nothing |
+| Merge conflicts | Changes that hit a textual conflict when tested or landed | count per 100 changes | Lower | — |
+| Semantic breakage | Changes that merged without conflict but broke main's tests | count per 100 changes | Lower | — |
+| Duplicated work | Tasks attempted by more than one agent, or helpers written twice | count per 100 tasks | Lower | — |
+
+**Headline chart:** test duration on the horizontal axis, overlap rate on the vertical, each cell shaded by which strategy has the highest good changes per hour, with a contour where optimistic landing overtakes the merge queue.
 
 **Strong answer:** the primary metric cannot be improved by an obviously bad strategy, and you show the check that proves it.
 
