@@ -74,7 +74,7 @@ Those systems solve storage and transport. How to land many concurrent changes w
 **Goals:**
 
 1. **Strategy comparison (core goal).** Compare at least 3 coordination strategies on the same tasks, from 2 to 32 agents. The project is not worth doing without this one.
-2. **Beat the baseline.** A strategy of my own beats the batched merge-queue baseline on the primary metric at equal model cost.
+2. **Beat the baseline.** A strategy of my own beats the batched merge-queue baseline on the primary metric, at no more than 1.5 times its cost per good change.
 3. **Reproducible runs.** Anyone can replay a published run exactly from its recording, with no model calls.
 4. **Visual replay.** A viewer replays any run as a timeline of main's health, agent by agent.
 
@@ -98,7 +98,7 @@ Predictions recorded 2026-12-08, before any data.
 | # | Question | Prediction | Why I expect it | What would falsify it |
 |---|----------|------------|-----------------|-----------------------|
 | 1 (headline) | At what overlap rate and test duration does an optimistic landing strategy start beating the batched merge queue? | Optimistic wins when tests are slow and overlap is low; the merge queue wins at high overlap whatever the test time. | Slow tests make the merge queue's ceiling bind. High overlap makes optimistic landing break main often, and the bisecting, reverting and re-landing eat the gain. | The merge queue still wins at low overlap with slow tests, or optimistic wins at high overlap. |
-| 2 | As agents go from 2 to 32, how do landed changes per hour change under the merge-queue baseline and under my strategy? | The baseline levels off at its ceiling; mine keeps rising, sublinearly. | The merge queue is capped at roughly b × 60/T landed changes per hour for batches of b changes, however many agents produce work, so adding agents only lengthens the queue. My strategy lands changes that don't overlap in parallel, so its throughput keeps rising until overlap forces conflicts and rework. It rises sublinearly because the chance of overlap grows with the number of changes in flight. | Any of: my strategy stops rising before 8 agents; it rises but main is broken so often that net good changes per hour don't beat the baseline; it wins only by spending more than twice the model cost per landed change. |
+| 2 | As agents go from 2 to 32, how do landed changes per hour change under the merge-queue baseline and under my strategy? | The baseline levels off at its ceiling; mine keeps rising, sublinearly. | The merge queue is capped at roughly b × 60/T landed changes per hour for batches of b changes, however many agents produce work, so adding agents only lengthens the queue. My strategy lands changes that don't overlap in parallel, so its throughput keeps rising until overlap forces conflicts and rework. It rises sublinearly because the chance of overlap grows with the number of changes in flight. | Any of: my strategy stops rising before 8 agents; it rises but main is broken so often that net good changes per hour don't beat the baseline; it wins only by spending more than 1.5 times the baseline's cost per good change. |
 | 3 | Does giving agents a shared view of what others are working on (declared intents) reduce failures? | It cuts merge conflicts and duplicated work, but not semantic breakage. | Intents name tasks and files, so agents can avoid the same lines and the same tasks. Semantic breakage comes from dependencies across files that intents don't describe, as in the `fetch()` scenario in section 2. | Intents cut semantic breakage by a similar amount, or don't cut conflicts and duplicates at all. |
 
 **Least interesting result:** run-to-run variation turns out larger than the differences between strategies. Milestone 1 measures that variation before anything else is built on it.
@@ -297,20 +297,35 @@ Definitions (exact wording drafted by Claude; to review):
 
 ## 10. Experimental method
 
-> What do you vary (independent variables) and what do you hold fixed? List both.
-> How many runs per configuration? How did you choose that number? What variation do you expect between identical runs, and how will you measure it before drawing any conclusion?
-> Which models will you test? Why those? What happens to your conclusions when a new model comes out?
-> How will you report uncertainty: intervals, repeated seeds, something else? What difference between two strategies is too small for you to claim?
-> What are the threats to validity? Think about synthetic tasks versus real ones, small scale versus large scale, your own tuning favouring your own strategy, and model nondeterminism.
-> What will you decide in advance and write down here, so that you cannot adjust the analysis after seeing the data?
-
 **Independent variables:**
 
-**Held fixed:**
+- Landing strategy: the six in section 8
+- Declared intents: on or off
+- Number of agents: 2, 4, 8, 16, 32
+- Overlap rate and test duration: the two difficulty dials, swept as a grid
+- Model: a Claude model and a Gemini model at a similar tier (real-model runs only)
 
-**Runs per configuration and why:**
+**Held fixed:** task templates, dependency density, flaky-test rate, the baseline's batch size, and the hardware the simulation runs on.
 
-**Threats to validity and what you do about each:**
+**Runs per configuration and why:** a pilot decides. Run 10 identical repeats of one configuration first, measure the spread, then choose the number of repeats so the 95% interval on good changes per hour is narrower than the smallest difference I'd claim. This is also the first test of the least interesting result in section 4: if the spread is larger than the differences between strategies, the project changes course before more is built.
+
+**Smallest difference claimed:** 20% in good changes per hour between two strategies. Anything smaller is reported as no clear difference.
+
+**Uncertainty:** every number is reported with a 95% interval across repeats (bootstrap over runs), never as a single run.
+
+**Models:** two providers at a similar tier, so a result that holds for both is less likely to be a quirk of one model. When a new model comes out, the scripted sweeps are unaffected; the real-model runs are repeated for the headline configurations only.
+
+**Threats to validity and what I do about each** (drafted by Claude; to review):
+
+| Threat | Response |
+|--------|----------|
+| Synthetic tasks behave unlike real work | Confirm the headline configurations on the real project |
+| Scripted agents behave unlike model agents | Calibrate scripted agents' overlap and breakage rates against real-model runs, and report both |
+| Results at 32 agents may not hold at hundreds | Stated as a limit in the write-up; not claimed |
+| My tuning favours my own strategy | Tune the adaptive strategy on separate seeds and workloads, freeze its settings, then evaluate on fresh seeds |
+| Model nondeterminism | Repeats with intervals; every run is recorded so any result can be replayed exactly |
+
+**Fixed before the first real-model run:** the predictions in section 4, the metric definitions in section 9, the smallest difference claimed, and the analysis plan above. Changes after that point go in the decision log with a reason.
 
 **Strong answer:** a reviewer cannot find an easy alternative explanation for your headline result that you have not already addressed.
 
