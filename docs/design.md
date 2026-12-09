@@ -74,7 +74,7 @@ Those systems solve storage and transport. How to land many concurrent changes w
 **Goals:**
 
 1. **Strategy comparison (core goal).** Compare at least 3 coordination strategies on the same tasks, from 2 to 32 agents. The project is not worth doing without this one.
-2. **Beat the baseline.** A strategy of my own beats the batched merge-queue baseline on the primary metric, at no more than 1.5 times its cost per good change.
+2. **Beat the baseline.** A strategy of my own beats the batched merge-queue baseline on the primary metric, using no more than 1.5 times its model tokens per good change.
 3. **Reproducible runs.** Anyone can replay a published run exactly from its recording, with no model calls.
 4. **Visual replay.** A viewer replays any run as a timeline of main's health, agent by agent.
 
@@ -98,7 +98,7 @@ Predictions recorded 2026-12-08, before any data.
 | # | Question | Prediction | Why I expect it | What would falsify it |
 |---|----------|------------|-----------------|-----------------------|
 | 1 (headline) | At what overlap rate and test duration does an optimistic landing strategy start beating the batched merge queue? | Optimistic wins when tests are slow and overlap is low; the merge queue wins at high overlap whatever the test time. | Slow tests make the merge queue's ceiling bind. High overlap makes optimistic landing break main often, and the bisecting, reverting and re-landing eat the gain. | The merge queue still wins at low overlap with slow tests, or optimistic wins at high overlap. |
-| 2 | As agents go from 2 to 32, how do landed changes per hour change under the merge-queue baseline and under my strategy? | The baseline levels off at its ceiling; mine keeps rising, sublinearly. | The merge queue is capped at roughly b × 60/T landed changes per hour for batches of b changes, however many agents produce work, so adding agents only lengthens the queue. My strategy lands changes that don't overlap in parallel, so its throughput keeps rising until overlap forces conflicts and rework. It rises sublinearly because the chance of overlap grows with the number of changes in flight. | Any of: my strategy stops rising before 8 agents; it rises but main is broken so often that net good changes per hour don't beat the baseline; it wins only by spending more than 1.5 times the baseline's cost per good change. |
+| 2 | As agents go from 2 to 32, how do landed changes per hour change under the merge-queue baseline and under my strategy? | The baseline levels off at its ceiling; mine keeps rising, sublinearly. | The merge queue is capped at roughly b × 60/T landed changes per hour for batches of b changes, however many agents produce work, so adding agents only lengthens the queue. My strategy lands changes that don't overlap in parallel, so its throughput keeps rising until overlap forces conflicts and rework. It rises sublinearly because the chance of overlap grows with the number of changes in flight. | Any of: my strategy stops rising before 8 agents; it rises but main is broken so often that net good changes per hour don't beat the baseline; it wins only by using more than 1.5 times the baseline's model tokens per good change. |
 | 3 | Does giving agents a shared view of what others are working on (declared intents) reduce failures? | It cuts merge conflicts and duplicated work, but not semantic breakage. | Intents name tasks and files, so agents can avoid the same lines and the same tasks. Semantic breakage comes from dependencies across files that intents don't describe, as in the `fetch()` scenario in section 2. | Intents cut semantic breakage by a similar amount, or don't cut conflicts and duplicates at all. |
 
 **Least interesting result:** run-to-run variation turns out larger than the differences between strategies. Milestone 1 measures that variation before anything else is built on it.
@@ -274,7 +274,7 @@ Strategy table (mechanics and the win/lose columns drafted by Claude; to review)
 
 **Primary metric:** good changes per hour. A change is good if it landed, passed its task's hidden check, was not flagged by the diff audit, and was never reverted. Changes that broke main and were reverted count against the score in proportion to how long main stayed broken.
 
-**Cost:** runs go to completion, and cost per good change is reported next to the primary metric rather than fixed in advance.
+**Cost:** runs go to completion, and model tokens per good change are reported next to the primary metric rather than fixed in advance. Tokens rather than dollars, because every model in the project runs for free.
 
 Definitions (exact wording drafted by Claude; to review):
 
@@ -284,7 +284,7 @@ Definitions (exact wording drafted by Claude; to review):
 | Main health share | Share of simulated time during which main's full test suite passes | % | Higher | Landing nothing keeps main healthy: always read with the primary metric |
 | Time to recover | Median minutes from main breaking to main healthy again | minutes | Lower | Reverting everything instantly: caught by the primary metric, since reverted changes earn nothing |
 | Wasted CI | Test minutes spent on changes that never landed, or on runs against a base that was already broken | % of all test minutes | Lower | Running fewer tests: each task's hidden check still decides what counts as good |
-| Cost per good change | Total model spend ÷ G | dollars | Lower | Not applicable to scripted runs, which cost nothing |
+| Tokens per good change | Total model tokens, input and output, ÷ G | tokens | Lower | Not applicable to scripted runs, which use none |
 | Merge conflicts | Changes that hit a textual conflict when tested or landed | count per 100 changes | Lower | — |
 | Semantic breakage | Changes that merged without conflict but broke main's tests | count per 100 changes | Lower | — |
 | Duplicated work | Tasks attempted by more than one agent, or helpers written twice | count per 100 tasks | Lower | — |
@@ -301,9 +301,9 @@ Definitions (exact wording drafted by Claude; to review):
 
 - Landing strategy: the six in section 8
 - Declared intents: on or off
-- Number of agents: 2, 4, 8, 16, 32
+- Number of agents: 2, 4, 8, 16, 32 for scripted runs; 2 to 4 for real-agent runs
 - Overlap rate and test duration: the two difficulty dials, swept as a grid
-- Model: a Claude model and a Gemini model at a similar tier (real-model runs only)
+- Model: one open-weight coding model served locally (phase 2 real-agent runs only)
 
 **Held fixed:** task templates, dependency density, flaky-test rate, the baseline's batch size, and the hardware the simulation runs on.
 
@@ -313,7 +313,7 @@ Definitions (exact wording drafted by Claude; to review):
 
 **Uncertainty:** every number is reported with a 95% interval across repeats (bootstrap over runs), never as a single run.
 
-**Models:** two providers at a similar tier, so a result that holds for both is less likely to be a quirk of one model. When a new model comes out, the scripted sweeps are unaffected; the real-model runs are repeated for the headline configurations only.
+**Models:** one open-weight coding model served locally by Ollama, to keep the project free (section 14). Results from real agents are reported as describing that model, not frontier models. When a better local model comes out, the scripted sweeps are unaffected and the real-agent runs are repeated for the headline configurations only.
 
 **Threats to validity and what I do about each** (drafted by Claude; to review):
 
@@ -397,7 +397,7 @@ Likelihood, warning and response drafted by Claude; to review.
 | Virtual clock fails: agent CLIs in Scion can't be held to virtual-time order, or replayed exactly | Medium | High: exact replay and fair comparison both depend on it | The clock spike below fails to replay two agents byte for byte | Fall back to the thin agent runner from section 12, which is deterministic by construction |
 | All noise: run-to-run spread is larger than the differences between strategies | Medium | High: no result to claim | The noise pilot's 95% interval is wider than 20% of good changes per hour | Increase repeats if affordable; otherwise lean on scripted sweeps, where noise is controlled, and report real-model runs as a smaller confirmation |
 
-**First experiment: the clock spike.** A few days proving the recording proxy can hold two Claude Code agents to virtual-time order, and that a recorded run replays byte for byte. Everything else depends on it, so it comes before the harness. The noise pilot follows as soon as the harness can run one configuration.
+**First experiment: the clock spike.** A few days proving the recording proxy can hold two Claude Code agents to virtual-time order, and that a recorded run replays byte for byte. Everything in phase 2 depends on it, so it opens phase 2. In phase 1, the first experiment is the noise pilot: ten scripted runs of one configuration with different workload seeds, to check that differences between strategies are larger than the spread.
 
 **Strong answer:** the riskiest assumption is tested in milestone 1, not milestone 3.
 
@@ -405,13 +405,22 @@ Likelihood, warning and response drafted by Claude; to review.
 
 ## 14. Budget and cost model
 
-> What does one run cost in model spend? Show the arithmetic: agents, tasks, calls per task, tokens per call, price.
-> What does the full experiment grid cost (strategies times agent counts times models times repeats)? Is that within what you are willing to spend?
-> What is the hard cap, and what in the system enforces it?
-> How do recording and replay, smaller models and scripted agents bring the cost down? What do you lose in validity with each?
-> What is your time budget per week, and for how many weeks?
+**Money:** $0. No paid model API is used.
 
-**Your answer:**
+- **Phase 1** uses only scripted agents, which make no model calls.
+- **Phase 2** runs real agents through Claude Code pointed at an open-weight coding model served by Ollama on my RTX 5080. Ollama speaks the Anthropic Messages API, so the recording proxy sits between Claude Code and Ollama unchanged. Gemini's free tier is an option for a small confirmation run, accepting its low rate limits and that free-tier usage may be used to improve Google's products.
+- **Enforcement:** no API key with billing exists anywhere in the project, and the recording proxy forwards only to the local model server.
+
+**What being free costs in validity:** real-agent results describe a small open model, not frontier models. That matters little for the landing questions, which depend on workload rather than agent skill, but it weakens research question 3, which depends on how agents use intents. One GPU serving several agents is also slow, so real-agent runs are limited to about 2 to 4 agents; the virtual clock keeps that slowness out of the results.
+
+**Cost model for phase 2, in GPU time** (inputs measured in the clock spike):
+
+GPU hours for the grid = configurations × repeats × agents × tasks per agent × calls per task × tokens per call ÷ tokens per GPU hour
+
+**Time:** 14 hours a week.
+
+- **Phase 1, 3 weeks (about 42 hours):** scripted simulator with the in-memory backend, the strategies, the headline crossover map, the viewer and a draft write-up.
+- **Phase 2, after:** the clock spike, the Rust scheduler and proxy, Google's Scion, real-agent runs on the local model, and research question 3.
 
 **Strong answer:** the estimate is a formula with stated inputs, and there is an enforced spending cap.
 
