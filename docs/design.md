@@ -151,23 +151,60 @@ Read these first. They are starting points found on 2026-12-08, not a complete s
 
 ## 6. System overview
 
-> Draw the system as boxes and arrows. Likely components: the environment (a repository and a stream of tasks), the agents, the coordination layer, the landing engine, the recorder and replayer, the scorer, and the viewer. Add, remove or rename as you see fit.
-> For each component: what does it own, what does it take in, what does it put out? What does it explicitly not know about?
-> Where are the interfaces that let you swap one part without touching the others? Which swap matters most (model, coordination strategy, task set)?
-> What is the life of one task, from creation to scored outcome? Walk through it.
-> What state exists, where does it live, and who is allowed to change it?
-
 **Diagram:**
 
 ```
-(replace with your diagram)
+Task generator ──► Task queue
+                      │ claim
+                      ▼
+  Agents 1..N  (real: in Scion containers; scripted: in-process)
+      │ propose change          ▲ read claims and intents
+      ▼                         │
+  Landing engine  ◄──────  Coordination board
+  (strategy plug-in)       (claims, intents)
+      │ test request   ▲ results
+      ▼                │
+  CI simulator (configurable test duration and flakiness)
+      │ land / revert
+      ▼
+  Main branch (repository backend)
+
+  Recorder: every model call, tool call and event
+      └──► Recording ──► Scorer ──► Results
+                    └──► Viewer
 ```
 
-**Components:**
+**Main interface:** the landing strategy. Serial queue, batches, optimistic landing and my own strategy sit behind one interface, and swapping between them touches no other code.
+
+**Model-blind components:** the landing engine, CI simulator, coordination board and scorer know nothing about models, so they behave identically for scripted and real agents.
+
+**Repository state:** two backends behind one interface. A fast in-memory model of the repository serves scripted sweeps, which need thousands of cheap runs; real Git serves real-model runs, where agents edit actual files.
+
+**Components** (table drafted by Claude from the decisions above; to review):
 
 | Component | Owns | Inputs | Outputs | Does not know about |
 |-----------|------|--------|---------|---------------------|
-|           |      |        |         |                     |
+| Task generator | The workload: tasks, and which code each task touches | Workload config (task count, overlap rate, seed) | Tasks into the queue | Agents, strategies |
+| Task queue | Which tasks are open, claimed or done | Tasks; claims from agents | Task assignments | How changes land |
+| Agents | Their own working copy and reasoning | A task; the current main; the coordination board | Proposed changes; claims and intents | Other agents' working copies; the landing strategy's internals |
+| Coordination board | Claims and declared intents | Claims and intents from agents | Current claims and intents to agents and the landing engine | Models; repository contents |
+| Landing engine | The landing strategy, and the order changes reach main | Proposed changes; test results; board state | Test requests; land and revert operations | Models; how changes were produced |
+| CI simulator | Test runs: duration, outcome, flakiness | Test requests (a change against a base) | Pass or fail after a simulated duration | Models; strategies |
+| Repository backend | Main and its history | Land and revert operations | Current main; history | Who proposed what, or why |
+| Recorder | The event log of a run | Every model call, tool call and system event | A recording | What the events mean |
+| Scorer | Metric definitions | A recording | Metrics for the run | Models; live state |
+| Viewer | Presentation | A recording; scores | The replay timeline | Live state |
+
+**Life of one task** (draft):
+
+1. The task generator creates a task that touches a set of files chosen to hit the configured overlap rate, and puts it in the queue.
+2. An agent claims it, posting the claim and, under strategies that use them, its intent to the board.
+3. The agent works on its own copy of main as it was when it started, and proposes a change.
+4. The landing engine decides when and against which base to test it, and asks the CI simulator.
+5. On a pass, the engine lands the change on main; under optimistic strategies, a later failure on main triggers a bisect and a revert.
+6. Every step goes to the recorder. After the run, the scorer computes the metrics from the recording alone, and the viewer replays it.
+
+**State and who may change it:** the task queue and board are changed by agents through claims and intents; main is changed only by the landing engine; the recording is append-only and written only by the recorder.
 
 **Strong answer:** someone could build one component from your table without reading the rest of the doc.
 
