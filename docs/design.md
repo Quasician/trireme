@@ -275,7 +275,7 @@ Strategy table (mechanics and the win/lose columns drafted by Claude; to review)
 
 **Primary metric:** good changes per hour. A change is good if it landed, passed its task's hidden check, was not flagged by the diff audit, and was never reverted. Changes that broke main and were reverted count against the score in proportion to how long main stayed broken.
 
-**Cost:** runs go to completion, and model tokens per good change are reported next to the primary metric rather than fixed in advance. Tokens rather than dollars, because every model in the project runs for free.
+**Cost:** runs go to completion, and model tokens per good change are reported next to the primary metric rather than fixed in advance. Tokens rather than dollars, so results compare fairly across Claude models and the local fallback.
 
 Definitions (exact wording drafted by Claude; to review):
 
@@ -302,9 +302,9 @@ Definitions (exact wording drafted by Claude; to review):
 
 - Landing strategy: the six in section 8
 - Declared intents: on or off
-- Number of agents: 2, 4, 8, 16, 32 for scripted runs; 2 to 4 for real-agent runs
+- Number of agents: 2, 4, 8, 16, 32 for scripted runs; 2 to 8 for real-agent runs, as the monthly credits allow
 - Overlap rate and test duration: the two difficulty dials, swept as a grid
-- Model: one open-weight coding model served locally (phase 2 real-agent runs only)
+- Model: Claude, at two sizes (phase 2 real-agent runs only)
 
 **Held fixed:** task templates, dependency density, flaky-test rate, the baseline's batch size, and the hardware the simulation runs on.
 
@@ -314,7 +314,7 @@ Definitions (exact wording drafted by Claude; to review):
 
 **Uncertainty:** every number is reported with a 95% interval across repeats (bootstrap over runs), never as a single run.
 
-**Models:** one open-weight coding model served locally by Ollama, to keep the project free (section 14). Results from real agents are reported as describing that model, not frontier models. When a better local model comes out, the scripted sweeps are unaffected and the real-agent runs are repeated for the headline configurations only.
+**Models:** Claude at two sizes: a smaller model for most runs and a larger one for the headline configurations, paid from my Max plan's monthly API credits (section 14). A result that holds at both sizes is less likely to be a quirk of one model. When a new Claude model comes out, the scripted sweeps are unaffected and the real-agent runs are repeated for the headline configurations only.
 
 **Threats to validity and what I do about each** (drafted by Claude; to review):
 
@@ -406,22 +406,26 @@ Likelihood, warning and response drafted by Claude; to review.
 
 ## 14. Budget and cost model
 
-**Money:** $0. No paid model API is used.
+**Money:** nothing beyond my existing Max subscription.
 
 - **Phase 1** uses only scripted agents, which make no model calls.
-- **Phase 2** runs real agents through Claude Code pointed at an open-weight coding model served by Ollama on my RTX 5080. Ollama speaks the Anthropic Messages API, so the recording proxy sits between Claude Code and Ollama unchanged. Gemini's free tier is an option for a small confirmation run, accepting its low rate limits and that free-tier usage may be used to improve Google's products.
-- **Enforcement:** no API key with billing exists anywhere in the project, and the recording proxy forwards only to the local model server.
+- **Phase 2** runs real agents as Claude Code in headless mode (`claude -p`) with an API key from the Console organization linked to my Max plan. Max includes $100 of API credits a month, which cover `claude -p` and the Agent SDK when run with that key, and never touch my plan's usage limits. The recording proxy sits between Claude Code and the API.
+- **Fallback:** for long sweeps or high agent counts that the monthly credits can't cover, Claude Code pointed at an open-weight coding model served by Ollama on my RTX 5080, through the same proxy.
+- **Enforcement:** the credits stop API requests when they run out unless extra credits or auto-reload are set up in the Console, and I won't set up either. The recording proxy also refuses calls once a run's token budget is spent, so one run can't drain the month.
+- **Credits don't roll over**, so phase 2 runs are planned month by month to use each month's $100.
 
-**What being free costs in validity:** real-agent results describe a small open model, not frontier models. That matters little for the landing questions, which depend on workload rather than agent skill, but it weakens research question 3, which depends on how agents use intents. One GPU serving several agents is also slow, so real-agent runs are limited to about 2 to 4 agents; the virtual clock keeps that slowness out of the results.
+**What this means for validity:** real-agent results describe Claude, a frontier model, which is what lab reviewers care about and what research question 3 needs. Runs on the local fallback are reported separately as describing that model.
 
-**Cost model for phase 2, in GPU time** (inputs measured in the clock spike):
+**Cost model for phase 2** (inputs measured in the clock spike):
 
-GPU hours for the grid = configurations × repeats × agents × tasks per agent × calls per task × tokens per call ÷ tokens per GPU hour
+Dollars for the grid = configurations × repeats × agents × tasks per agent × calls per task × (input tokens × input price + output tokens × output price)
+
+The grid is sized to fit $100 per month, using a smaller Claude model for most runs and a larger one for the headline configurations.
 
 **Time:** 14 hours a week.
 
 - **Phase 1, 3 weeks (about 42 hours):** scripted simulator with the in-memory backend, the strategies, the headline crossover map, the viewer and a draft write-up.
-- **Phase 2, after:** the clock spike, the Rust scheduler and proxy, Google's Scion, real-agent runs on the local model, and research question 3.
+- **Phase 2, after:** the clock spike, the Rust scheduler and proxy, Google's Scion, real-agent runs on Claude, and research question 3.
 
 **Strong answer:** the estimate is a formula with stated inputs, and there is an enforced spending cap.
 
@@ -495,8 +499,8 @@ Deliberately faked in phase 1: the agents (scripted), the repository (in-memory)
 
 | Milestone | Scope | Exit criterion |
 |-----------|-------|----------------|
-| M4 | Clock spike: Claude Code on the local model through the recording proxy | Two real agents held to virtual-time order, and their run replayed byte for byte |
-| M5 | Rust scheduler and proxy; Google's Scion; real Git backend and conformance test; real-agent runs at 2 to 4 agents; the intents study; branching replay; live view; agent reasoning text | Headline configurations confirmed with real agents; research question 3 answered |
+| M4 | Clock spike: two Claude Code agents, running on the API key, through the recording proxy | Two real agents held to virtual-time order, and their run replayed byte for byte |
+| M5 | Rust scheduler and proxy; Google's Scion; real Git backend and conformance test; real-agent runs on Claude at 2 to 8 agents; the intents study; branching replay; live view; agent reasoning text | Headline configurations confirmed with real agents; research question 3 answered |
 | M6 | Final write-up and publication | Published write-up and public repository, after the policy checklist in section 19 |
 
 **If behind at the end of week 2:** the draft write-up slips past week 3; the map and the demo come first.
@@ -545,10 +549,10 @@ Most of the code will be written by agents. This section decides where your own 
 | Is the revert penalty in the primary metric right? | Hand-compute it for three tiny runs and check it ranks strategies sensibly | M1 |
 | Should I read the scorer after all, given every number passes through it? | Decide after M1; it is likely a few hundred lines | M1 |
 | What batch size should the baseline use? | Match GitHub merge queue defaults, then test sensitivity in the sweep | M1 |
-| Which local open-weight model, and can my GPU serve 2 to 4 Claude Code agents usefully? | Try candidates in the clock spike | M4 |
+| Which two Claude models, and how many runs fit in $100 a month? | Measure tokens per run in the clock spike, then size the grid | M4 |
+| Can I set a spend limit on the linked Console organization as a backstop? | Check the Console once the organization is linked | M4 |
 | Does Google's Scion run on my PC under WSL2? | Install it during the clock spike | M4 |
 | Which real open-source project for phase 2? | Shortlist small Python projects with fast test suites | M5 |
-| Use the Gemini free tier for a confirmation run? | Decide once local-model results exist | M5 |
 | What does my employer's policy require before publishing? | Look up the process; follow it | Before M6 |
 
 ---
@@ -579,7 +583,8 @@ Add a dated line each time a decision in this doc changes, with the reason.
 | 2026-12-08 | Rust for the scheduler and proxy, Python elsewhere, TypeScript viewer | Rust where determinism matters most; Python for lab readers |
 | 2026-12-08 | $0 budget: scripted agents, then a local model | Keep the project free |
 | 2026-12-08 | Two phases: scripted result in 3 weeks, real agents after | 42 hours can't hold the full plan |
-| 2026-12-08 | Cost measured in tokens, not dollars | All models are free |
+| 2026-12-08 | Cost measured in tokens, not dollars | Compares fairly across models |
+| 2026-12-08 | Real agents run on Claude via my Max plan's $100 monthly API credits; local model becomes the fallback | Frontier-model results at no extra cost |
 | 2026-12-08 | Branching replay moved to phase 2 | Exact re-run first |
 | 2026-12-08 | Hidden tests added to the diff audit | An audit flags cheating but doesn't prevent it |
 | 2026-12-08 | Licence: MIT; repository private until the policy check | |
