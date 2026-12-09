@@ -78,6 +78,8 @@ Those systems solve storage and transport. How to land many concurrent changes w
 3. **Reproducible runs.** Anyone can replay a published run exactly from its recording, with no model calls.
 4. **Visual replay.** A viewer replays any run as a timeline of main's health, agent by agent.
 
+If the project runs short, reproducible runs are dropped first; strategy comparison is never dropped.
+
 **Non-goals:**
 
 1. **Monorepo scale.** No real-world repository at the size of a large company's codebase.
@@ -479,17 +481,26 @@ RUN: timeline
 
 ## 16. Milestones
 
-> Define milestone 1 as the smallest thing that runs end to end: a tiny environment, two agents, one strategy, one metric, a recording. What is in it and what is deliberately faked?
-> For each milestone after that: what is added, what is the exit criterion, and how long do you expect it to take?
-> At each milestone, what would you have to show if you stopped there? Every milestone should leave you with something complete.
-> What gets cut if you are two weeks behind?
+**Phase 1: 3 weeks, about 42 hours**
 
 | Milestone | Scope | Exit criterion | Estimate | Demonstrable result |
 |-----------|-------|----------------|----------|---------------------|
-| M0 | This doc filled in and reviewed | Sections 1 to 14 complete, open questions listed | | |
-| M1 | | | | |
-| M2 | | | | |
-| M3 | | | | |
+| M0 | This doc filled in and reviewed | Every section answered, open questions listed | This week | The design doc |
+| M1 | Scripted core: in-memory repository, task generator, CI simulator, virtual clock, recorder, scorer; the baseline and optimistic landing | One cell of the grid runs end to end over 10 seeds; replay matches the original log byte for byte; noise pilot done | Week 1 | Good changes per hour for two strategies in one cell, with intervals |
+| M2 | All six strategies, including adaptive; the full grid sweep | Crossover map with 95% intervals | Week 2 | The headline map |
+| M3 | Viewer: map, run timeline, side-by-side runs, polish; draft write-up | The two-minute demo runs | Week 3 | The demo |
+
+Deliberately faked in phase 1: the agents (scripted), the repository (in-memory), and CI (simulated durations).
+
+**Phase 2: after the 3 weeks**
+
+| Milestone | Scope | Exit criterion |
+|-----------|-------|----------------|
+| M4 | Clock spike: Claude Code on the local model through the recording proxy | Two real agents held to virtual-time order, and their run replayed byte for byte |
+| M5 | Rust scheduler and proxy; Google's Scion; real Git backend and conformance test; real-agent runs at 2 to 4 agents; the intents study; branching replay; live view; agent reasoning text | Headline configurations confirmed with real agents; research question 3 answered |
+| M6 | Final write-up and publication | Published write-up and public repository, after the policy checklist in section 19 |
+
+**If behind at the end of week 2:** the draft write-up slips past week 3; the map and the demo come first.
 
 **Strong answer:** milestone 1 is embarrassingly small and still produces a number.
 
