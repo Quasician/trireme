@@ -74,7 +74,7 @@ Those systems solve storage and transport. How to land many concurrent changes w
 **Goals:**
 
 1. **Strategy comparison (core goal).** Compare at least 3 coordination strategies on the same tasks, from 2 to 32 agents. The project is not worth doing without this one.
-2. **Beat the baseline.** A strategy of my own beats the serial-queue baseline on the primary metric at equal model cost.
+2. **Beat the baseline.** A strategy of my own beats the batched merge-queue baseline on the primary metric at equal model cost.
 3. **Reproducible runs.** Anyone can replay a published run exactly from its recording, with no model calls.
 4. **Visual replay.** A viewer replays any run as a timeline of main's health, agent by agent.
 
@@ -97,8 +97,8 @@ Predictions recorded 2026-12-08, before any data.
 
 | # | Question | Prediction | Why I expect it | What would falsify it |
 |---|----------|------------|-----------------|-----------------------|
-| 1 (headline) | At what overlap rate and test duration does an optimistic landing strategy start beating the serial queue? | Optimistic wins when tests are slow and overlap is low; serial wins at high overlap whatever the test time. | Slow tests make the serial queue's 60/T ceiling bind. High overlap makes optimistic landing break main often, and the bisecting, reverting and re-landing eat the gain. | Serial still wins at low overlap with slow tests, or optimistic wins at high overlap. |
-| 2 | As agents go from 2 to 32, how do landed changes per hour change under the serial queue and under my strategy? | Serial stays flat; mine rises, sublinearly. | The serial queue is capped at 60/T landed changes per hour however many agents produce work, so adding agents only lengthens the queue. My strategy lands changes that don't overlap in parallel, so its throughput keeps rising until overlap forces conflicts and rework. It rises sublinearly because the chance of overlap grows with the number of changes in flight. | Any of: my strategy stops rising before 8 agents; it rises but main is broken so often that net good changes per hour don't beat serial; it wins only by spending more than twice the model cost per landed change. |
+| 1 (headline) | At what overlap rate and test duration does an optimistic landing strategy start beating the batched merge queue? | Optimistic wins when tests are slow and overlap is low; the merge queue wins at high overlap whatever the test time. | Slow tests make the merge queue's ceiling bind. High overlap makes optimistic landing break main often, and the bisecting, reverting and re-landing eat the gain. | The merge queue still wins at low overlap with slow tests, or optimistic wins at high overlap. |
+| 2 | As agents go from 2 to 32, how do landed changes per hour change under the merge-queue baseline and under my strategy? | The baseline levels off at its ceiling; mine keeps rising, sublinearly. | The merge queue is capped at roughly b × 60/T landed changes per hour for batches of b changes, however many agents produce work, so adding agents only lengthens the queue. My strategy lands changes that don't overlap in parallel, so its throughput keeps rising until overlap forces conflicts and rework. It rises sublinearly because the chance of overlap grows with the number of changes in flight. | Any of: my strategy stops rising before 8 agents; it rises but main is broken so often that net good changes per hour don't beat the baseline; it wins only by spending more than twice the model cost per landed change. |
 | 3 | Does giving agents a shared view of what others are working on (declared intents) reduce failures? | It cuts merge conflicts and duplicated work, but not semantic breakage. | Intents name tasks and files, so agents can avoid the same lines and the same tasks. Semantic breakage comes from dependencies across files that intents don't describe, as in the `fetch()` scenario in section 2. | Intents cut semantic breakage by a similar amount, or don't cut conflicts and duplicates at all. |
 
 **Least interesting result:** run-to-run variation turns out larger than the differences between strategies. Milestone 1 measures that variation before anything else is built on it.
@@ -174,7 +174,7 @@ Task generator ──► Task queue
                     └──► Viewer
 ```
 
-**Main interface:** the landing strategy. Serial queue, batches, optimistic landing and my own strategy sit behind one interface, and swapping between them touches no other code.
+**Main interface:** the landing strategy. The merge queue, optimistic landing, the other strategies in section 8 and my own sit behind one interface, and swapping between them touches no other code.
 
 **Model-blind components:** the landing engine, CI simulator, coordination board and scorer know nothing about models, so they behave identically for scripted and real agents.
 
@@ -228,8 +228,8 @@ Example tasks (draft, to review):
 
 | Dial | What it controls | Predicted effect of turning it up |
 |------|------------------|-----------------------------------|
-| Overlap rate | Share of concurrent tasks that touch the same files | Favours the serial queue: optimistic landing breaks main more often and pays for bisecting and reverting |
-| Test duration | How long one CI run takes | Favours optimistic strategies: the serial queue's 60/T ceiling falls |
+| Overlap rate | Share of concurrent tasks that touch the same files | Favours queued strategies: optimistic landing breaks main more often and pays for bisecting and reverting |
+| Test duration | How long one CI run takes | Favours optimistic strategies: the merge queue's ceiling falls |
 
 Held fixed in version one: dependency density and flaky-test rate.
 
@@ -245,17 +245,26 @@ Held fixed in version one: dependency density and flaky-test rate.
 
 ## 8. Coordination strategies under test
 
-> What is the baseline? It should be the simplest thing a reasonable team would do, not a strawman.
-> List the strategies you will compare. For each one, answer the same four questions: how is work claimed, how do agents learn what others are doing, how do changes reach main, and what happens when a change breaks main?
-> Which classical idea does each strategy correspond to (pessimistic locking, optimistic concurrency, a serial queue, speculative execution, something else)? What does the classical literature predict about when each wins?
-> Which strategy is your own contribution, and why do you expect it to beat the baseline?
-> What is the same across all strategies? If anything differs besides the strategy itself, the comparison is unfair. How do you keep it fair?
+**Baseline:** a batched merge queue, like GitHub's: changes queue in order and are tested in small batches on top of main, and a failing batch is split to find the culprit. It is what a reasonable team uses today.
 
-| Strategy | Claiming work | Sharing state | Landing changes | On breakage | Classical analogue |
-|----------|---------------|---------------|-----------------|-------------|--------------------|
-| Baseline |               |               |                 |             |                    |
-|          |               |               |                 |             |                    |
-|          |               |               |                 |             |                    |
+**My own strategy:** adaptive landing. It switches between queued and optimistic landing per area of the code, using the overlap and breakage rates it measures live. It follows directly from the headline result: if the crossover map says where each approach wins, a strategy that reads its position on the map as it runs should beat any fixed choice.
+
+**Declared intents** are an on/off setting applied to every strategy, not a strategy of their own, so research question 3 is answered for each strategy.
+
+Strategy table (mechanics and the win/lose columns drafted by Claude; to review):
+
+| Strategy | Claiming work | Landing changes | On breakage | Classical analogue | Should win when | Should lose when |
+|----------|---------------|-----------------|-------------|--------------------|-----------------|------------------|
+| Batched merge queue (baseline) | Claim a task from the queue | Queued in order, tested in batches on top of main | Split the failing batch to find the culprit | Serial queue with batching | Tests are fast or overlap is high | Tests are slow and many agents produce work: its ceiling binds |
+| Speculative queue | Claim a task from the queue | Each change tested in parallel, assuming those ahead of it pass | Restart testing for every change behind the failure | Speculative execution, pipelining | Breakage is rare | Breakage is common: one failure wastes all the speculative runs behind it |
+| Optimistic landing | Claim a task from the queue | Lands after a quick check; main is tested after the merge | Bisect main to the culprit and revert it | Optimistic concurrency control | Tests are slow and overlap is low | Overlap is high: main is often broken, and every change tested meanwhile is wasted |
+| Dependency lanes | Claim a task from the queue | Changes to unrelated parts of the code land through separate parallel queues | As the baseline, within the lane | Partitioned locking, sharding | The code splits into independent areas | Changes cross areas often, or the dependency map is wrong |
+| File locks | Lock every file before editing | Tested alone on main once done | Revert and release the locks | Pessimistic two-phase locking | Overlap is very high, so conflicts are costly | Overlap is moderate: agents spend most of their time waiting |
+| Adaptive (mine) | Claim a task from the queue | Queued or optimistic per area, chosen from live overlap and breakage rates | Depends on the mode of that area | Adaptive concurrency control | Workloads mix calm and contested areas, or shift over a run | Rates swing faster than it can measure them, or switching has a cost it ignores |
+
+**Fairness:** every strategy gets the same tasks, seeds, agents and models, the same number of agents, the same simulated test duration, and the same model budget. Only the landing strategy and the intents setting change between configurations.
+
+**Cost note:** six strategies multiply the experiment grid by six. Scripted sweeps can afford all six; real-model runs may need to cover only the baseline, optimistic landing and adaptive. Section 14 decides.
 
 **Strong answer:** for each strategy you can describe a workload where it should win and one where it should lose.
 
