@@ -335,7 +335,7 @@ Definitions (exact wording drafted by Claude; to review):
 
 **What gets recorded:** every model request and response, with its latency, captured by a recording proxy that each agent's model API address points at. This works with any agent CLI in Google's Scion without changing the agent. The recorder also logs every tool call, claim, intent, test request and result, land and revert, each stamped with virtual time and the run's seeds.
 
-**What replay gives:** by milestone 1, an exact re-run with no model calls. Branching, changing one decision mid-run such as the landing strategy and continuing with live model calls from that point, follows in milestone 2 once exact re-run is proven.
+**What replay gives:** by milestone 1, an exact re-run with no model calls. Branching, changing one decision mid-run such as the landing strategy and continuing with live model calls from that point, follows in phase 2, once exact re-run is proven with real agents.
 
 **Time:** a virtual clock everywhere. Model calls take their recorded latency and tests take their configured duration in virtual time, so replay is exact and runs with scripted and real agents are directly comparable.
 
@@ -428,18 +428,50 @@ GPU hours for the grid = configurations × repeats × agents × tasks per agent 
 
 ## 15. Viewer and demo
 
-> What does the viewer show? Sketch the main screen. Candidates: a timeline of main going healthy and broken, one lane per agent, conflicts and reverts marked, a scrubber to replay.
-> What question should a viewer be able to answer in ten seconds of looking?
-> Write the two-minute demo as a script: what do you show first, what is the moment that makes someone lean in, what is the last thing on screen?
-> What can be cut from the viewer without hurting the demo?
-
 **Sketch:**
 
 ```
-(replace with your sketch)
+HOME: crossover map
+  x = test duration, y = overlap rate
+  each cell shaded by the winning strategy
+  contour where optimistic overtakes the queue
+  click a cell ->
+
+RUN: timeline
+  top bar: main  ████ healthy ░░ broken
+  one lane per agent: task bars, claims
+  markers: ✕ conflict  ↺ revert  ⚑ land
+  scrubber + play, speed control
+  side panel: the selected event's details
 ```
 
+**Ten-second question:** which strategy wins for which workloads. The map answers it before anyone clicks.
+
 **Demo script:**
+
+```
+0:00  The problem in one line: agents now write
+      changes faster than merge queues can test them.
+0:15  The map. Point at the contour: left of it,
+      the queue wins; right of it, optimistic landing.
+0:40  Click a cell on the right. Play the run:
+      eight agents, changes landing in parallel.
+1:00  Main goes red: the fetch() rename.
+      Watch the bisect find it and the revert land.
+1:25  Same cell, adaptive strategy: it noticed
+      the hot area and queued it. Main stays green.
+1:45  The number: good changes per hour vs baseline.
+2:00  End on the map.
+```
+
+**Features beyond the demo:** all of these stay in scope.
+
+| Feature | Phase |
+|---------|-------|
+| Side-by-side runs: two strategies on the same cell, played in step | 1 |
+| Animation polish | 1 |
+| Live view of a run in progress | 2 |
+| Agent reasoning text in the side panel | 2 (scripted agents have no reasoning to show) |
 
 **Strong answer:** the demo makes the headline result visible without you narrating it.
 
