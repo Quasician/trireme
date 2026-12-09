@@ -91,16 +91,17 @@ Those systems solve storage and transport. How to land many concurrent changes w
 
 ## 4. Research questions and hypotheses
 
-> What questions will the benchmark answer? Write them as questions with measurable answers, for example "How does landed-changes-per-hour change as the number of agents goes from 2 to 32 under strategy X?"
-> For each question, what do you predict, and why? Write the prediction down now, before you have data.
-> What result would surprise you? What result would make the whole project uninteresting, and how likely is it?
-> Which question is the headline, the one that goes in the first line of the write-up?
+**Headline question:** Q1, the crossover point. It is the cheapest to answer well with my resources, because it depends mostly on workload settings that can be swept with scripted agents and confirmed with real-model runs, and its answer is a single map a reader understands at a glance.
 
-| # | Question | Prediction | Why you expect it | What would falsify it |
-|---|----------|------------|-------------------|-----------------------|
-| 1 |          |            |                   |                       |
-| 2 |          |            |                   |                       |
-| 3 |          |            |                   |                       |
+Predictions recorded 2026-12-08, before any data.
+
+| # | Question | Prediction | Why I expect it | What would falsify it |
+|---|----------|------------|-----------------|-----------------------|
+| 1 (headline) | At what overlap rate and test duration does an optimistic landing strategy start beating the serial queue? | Optimistic wins when tests are slow and overlap is low; serial wins at high overlap whatever the test time. | Slow tests make the serial queue's 60/T ceiling bind. High overlap makes optimistic landing break main often, and the bisecting, reverting and re-landing eat the gain. | Serial still wins at low overlap with slow tests, or optimistic wins at high overlap. |
+| 2 | As agents go from 2 to 32, how do landed changes per hour change under the serial queue and under my strategy? | Serial stays flat; mine rises, sublinearly. | The serial queue is capped at 60/T landed changes per hour however many agents produce work, so adding agents only lengthens the queue. My strategy lands changes that don't overlap in parallel, so its throughput keeps rising until overlap forces conflicts and rework. It rises sublinearly because the chance of overlap grows with the number of changes in flight. | Any of: my strategy stops rising before 8 agents; it rises but main is broken so often that net good changes per hour don't beat serial; it wins only by spending more than twice the model cost per landed change. |
+| 3 | Does giving agents a shared view of what others are working on (declared intents) reduce failures? | It cuts merge conflicts and duplicated work, but not semantic breakage. | Intents name tasks and files, so agents can avoid the same lines and the same tasks. Semantic breakage comes from dependencies across files that intents don't describe, as in the `fetch()` scenario in section 2. | Intents cut semantic breakage by a similar amount, or don't cut conflicts and duplicates at all. |
+
+**Least interesting result:** run-to-run variation turns out larger than the differences between strategies. Milestone 1 measures that variation before anything else is built on it.
 
 **Strong answer:** every prediction can turn out wrong, and you say what you would conclude if it did.
 
@@ -121,17 +122,28 @@ Read these first. They are starting points found on 2026-12-08, not a complete s
 - AgenticFlict, a dataset of merge conflicts in agent pull requests: https://arxiv.org/pdf/2604.03551
 - Google's Scion orchestration testbed: https://googlecloudplatform.github.io/scion/overview
 
-> For each item you read: what question does it answer, and what does it leave unanswered that matters to you?
-> Which existing benchmark or system is closest to yours? What exactly is different about yours, in one sentence? If the honest answer is "nothing", change the project now.
-> Is there an existing benchmark, dataset or harness you should build on instead of starting from zero? What would you gain and lose?
-> What do these sources disagree about?
-> Search for at least five more sources yourself. What did you find that changes your plan?
+**Closest work:** Anthropic's write-up on Scion. It describes landing about 30,000 agent changes a day, but as a production system rather than a measured comparison.
 
-| Source | What it shows | What it leaves open | How Trireme differs |
-|--------|---------------|---------------------|----------------------|
-|        |               |                     |                      |
+**How Trireme differs:** Trireme isolates the landing step, how concurrent agent changes reach a healthy main branch, and measures it as a controlled sweep over overlap rate and test duration, which none of these works isolate or vary.
 
-**Your answer:**
+**Foundation:** build on Google's Scion orchestration testbed (an unrelated project that shares the name with Anthropic's system) for running agents in containers, and add the coordination layer, landing engine, recorder, scorer and viewer. Section 12 records the trade-offs of this choice.
+
+**Source table.** Drafted by Claude from the sources on 2026-12-08. Thomas to read each source and tick it when the row is checked.
+
+| Source | What it shows | What it leaves open | How Trireme differs | Checked |
+|--------|---------------|---------------------|---------------------|---------|
+| Anthropic, Scion write-up | Moved the monorepo off Git; merges rose from about 2,500 to over 30,000 a day between May and September 2026. Gave up on a global merge-queue lock; relies on testing after the merge and agents fixing conflicts quickly. | Gives few mechanics for landing. Leaves open what CI means when changes merge during test runs. No measurements comparing landing strategies. | Measures the landing strategies Anthropic chose between, under controlled workloads. | [ ] |
+| GitHub, agent-scale Git infrastructure | Rebuilding storage so thousands of agents can push to one repository: only the ref update needs agreement, storage is separated from compute. Pushes grew 4.9x in a year; PR merges nearly quadrupled and contend on one ref. | How ref updates are coordinated in the new design; benchmark method behind its 35x write-throughput claim. | Trireme sits above storage: given fast pushes, how should changes be landed and tested? | [ ] |
+| OpenAI, Pando | A Git backend that keeps standard clients and orders updates per branch rather than globally, so pushes to different branches never contend. Agents wrote TLA+ and Lean specs of it. | No code or API published. Says nothing about how changes reach main once pushed. | Same as above: Pando solves transport and storage, Trireme studies landing. | [ ] |
+| Agensh (Microsoft Research) | Up to 1,024 agents self-organize through a shared Git repo, a chat channel and a shared log. On pandoc, test pass rate rose from 33.89% with 1 agent to 55.06% with 1,024, with steeply falling gains per agent past 128. | Doesn't vary landing strategy or test cost; doesn't separate coordination failures from capability failures. | Holds the agents fixed and varies how changes land. | [ ] |
+| AgentRoom | Concurrent agents in a CRDT-merged workspace with advisory file claims. Quality beat solo and naive parallel-merge baselines, but peaked at 2 agents and fell at 3 and 4. CRDT merges bytes but not meaning; incompatible signatures can both survive. | No landing or CI step. Why quality fell at 3 or more agents is left open. Hosted models without seeds, so no exact reproduction. | Adds a real landing step and CI, records runs for exact replay, and scales past 4 agents. | [ ] |
+| ATM, pre-write admission | A broker checks declared read and write sets, line ranges and conflict keys before any shared write, then admits it in parallel, serializes it, or blocks it. | Doesn't replace Git merge or handle cross-branch coordination. Undeclared dependencies, and so semantic breakage, fall outside its guarantee. | Tests whether declared intents prevent semantic breakage (research question 3). ATM's own design says they don't fully. | [ ] |
+| Position paper: concurrency control for multi-agent systems | Maps multi-agent failures onto stale reads, lost updates and other classical anomalies; recommends isolation levels, optimistic validation and validation at merge. | Has no experiments of its own. Explicitly asks for benchmarks that isolate concurrency failures from capability failures. | Trireme is one such benchmark. | [ ] |
+| Towards a Science of Scaling Agent Systems (Google Research) | Across 180 configurations, multi-agent setups help on parallelizable tasks and hurt on sequential ones; coordination overhead grows with the number of agents. | Not about code or landing. | Applies the same question, when do more agents help, to landing code. | [ ] |
+| AgenticFlict | 27.67% of 107,026 simulated agent PRs have textual merge conflicts; the rate rises with PR size from about 10% to a plateau near 33%. | Textual conflicts only; no semantic breakage; no human-PR baseline. | Useful for calibrating realistic overlap rates; Trireme measures semantic breakage too. | [ ] |
+| Google's Scion testbed | Runs agents such as Claude Code and Gemini CLI as isolated containers locally or on Kubernetes, and lets models decide how to coordinate. | Not a benchmark; no landing strategies or measurements. | Trireme's foundation for running agents. | [ ] |
+
+**Still to do (Thomas):** search for at least five more sources, and note anything that changes the plan. Notable from the draft: AgentRoom's peak at 2 agents is a warning for research question 2, and AgenticFlict gives a real-world anchor for the overlap rates to sweep.
 
 **Strong answer:** you can name the closest existing work and state the gap precisely, and a skeptical reader agrees the gap is real.
 
