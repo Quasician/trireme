@@ -212,15 +212,32 @@ Task generator ──► Task queue
 
 ## 7. Environment and tasks
 
-> What codebase do the agents work on: a synthetic repository you generate, a real open-source project, or both? What are the trade-offs for validity, cost and control?
-> What is a task? Give three examples at different difficulty levels.
-> Where do the tasks come from? How do you make sure they are solvable, and that you can tell automatically whether one was solved?
-> How do conflicts arise? Can you control how often two tasks touch the same code? That control is the main dial of the benchmark, so describe it carefully.
-> What does "main is healthy" mean in this environment? What tests exist and how long do they take?
-> How do you stop agents from succeeding by cheating, for example by deleting tests or special-casing the checker?
-> Could a model have seen your tasks or repository in training? Does that matter for your questions?
+**Codebase:** a generated synthetic repository for scripted sweeps, plus one small real open-source project for real-model runs. The synthetic repository gives full control over size, dependencies and tests; the real project checks that the results hold on code nobody designed for the benchmark.
 
-**Your answer:**
+**Tasks:** generated from templates, each with an automatic check. Templates include adding a function, renaming a function and its callers, and changing a signature. The same templates apply to the real project, with checks written for its code.
+
+Example tasks (draft, to review):
+
+| Difficulty | Task | Check |
+|------------|------|-------|
+| Easy | Add a function `retry_count()` to `config.py` returning a value from the config file | A test calls it and compares the value |
+| Medium | Rename `fetch()` to `fetch_json()` and update every caller | No reference to `fetch()` remains; all tests pass |
+| Hard | Add a `timeout` parameter to `fetch()` and thread it through every caller to the CLI flag | A test runs the CLI with the flag and checks the timeout reaches the request |
+
+**Difficulty dials:** two, matching the headline question.
+
+| Dial | What it controls | Predicted effect of turning it up |
+|------|------------------|-----------------------------------|
+| Overlap rate | Share of concurrent tasks that touch the same files | Favours the serial queue: optimistic landing breaks main more often and pays for bisecting and reverting |
+| Test duration | How long one CI run takes | Favours optimistic strategies: the serial queue's 60/T ceiling falls |
+
+Held fixed in version one: dependency density and flaky-test rate.
+
+**Main is healthy** when the full test suite passes on main's current head. The scorer computes this from the recording; it is not taken from agents' own claims.
+
+**Cheating:** a diff audit in the scorer flags any change that touches tests, test config or the checker, and flagged changes don't count as landed. Open question: an audit flags cheating after the fact but doesn't prevent it, so section 13 asks whether hidden tests are also needed.
+
+**Training-data contamination:** generated tasks on a generated repository can't have been seen in training. The real project might have been, which matters little here, because the questions concern landing behaviour rather than whether an agent can solve a task.
 
 **Strong answer:** you can state the difficulty dials (for example overlap rate, task size, test duration) and predict what turning each one does.
 
