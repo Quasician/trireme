@@ -1,0 +1,375 @@
+# Trireme: design doc
+
+**Author:** Thomas
+**Status:** Draft, not yet reviewed
+**Started:** 2026-12-08
+**Last updated:** _fill in_
+
+Trireme is a benchmark and harness for measuring how well teams of coding agents work on one shared codebase: how fast they land changes, and how long the main branch stays healthy while they do.
+
+---
+
+## How to use this template
+
+- Fill the sections in order. Sections 1 to 9 should be done before any code exists.
+- Lines in blockquotes are prompts and questions from Claude. Delete each one as you answer it.
+- Write your answers under **Your answer**. Short, specific answers beat long ones. A number, a diagram or a concrete example is better than a paragraph.
+- If you don't know yet, write "Open" and add it to section 18. An honest open question is a better signal than a vague answer.
+- Each section ends with a **Strong answer** note describing what a reviewer at senior level would look for.
+- Write this yourself. The design reasoning is the part of the project you need to be able to defend line by line in an interview.
+
+---
+
+## 1. Summary
+
+_Write this last._
+
+> In three sentences: what is the problem, what did you build, and what did you find?
+> If someone reads only this section, what should they remember?
+
+**Your answer:**
+
+**Strong answer:** contains one number and no adjectives.
+
+---
+
+## 2. Problem and motivation
+
+> What goes wrong when many agents change one codebase at the same time? Name at least three distinct kinds of failure, and say at which layer each happens (working files, merge, tests, review, something else).
+> Who has this problem today? What evidence do you have that it is real and not hypothetical?
+> Why is this hard? What makes the obvious fix (a serial merge queue, a global lock, more test machines) insufficient?
+> Why now? What changed in the last year?
+> What is the smallest concrete scenario that shows the problem? Describe it step by step, with two agents and one file if you can.
+
+**Your answer:**
+
+**Strong answer:** a reader who has never run more than one agent understands the problem from your concrete scenario alone.
+
+---
+
+## 3. Goals and non-goals
+
+> List three to five goals. Each one must be checkable: how would a stranger verify that you met it?
+> What will this project deliberately not do? List at least four non-goals. Think about scale, real-world repositories, model training, production use, and security.
+> Which goal would you drop first if you ran out of time? Which one is the project not worth doing without?
+
+**Goals:**
+
+1.
+2.
+3.
+
+**Non-goals:**
+
+1.
+2.
+3.
+4.
+
+**Strong answer:** the non-goals list is longer than the goals list, and each non-goal is something a reasonable person might have expected you to do.
+
+---
+
+## 4. Research questions and hypotheses
+
+> What questions will the benchmark answer? Write them as questions with measurable answers, for example "How does landed-changes-per-hour change as the number of agents goes from 2 to 32 under strategy X?"
+> For each question, what do you predict, and why? Write the prediction down now, before you have data.
+> What result would surprise you? What result would make the whole project uninteresting, and how likely is it?
+> Which question is the headline, the one that goes in the first line of the write-up?
+
+| # | Question | Prediction | Why you expect it | What would falsify it |
+|---|----------|------------|-------------------|-----------------------|
+| 1 |          |            |                   |                       |
+| 2 |          |            |                   |                       |
+| 3 |          |            |                   |                       |
+
+**Strong answer:** every prediction can turn out wrong, and you say what you would conclude if it did.
+
+---
+
+## 5. Prior work
+
+Read these first. They are starting points found on 2026-12-08, not a complete survey, and you should search for more.
+
+- Anthropic, "Redesigning source control at Anthropic": https://www.anthropic.com/research/redesigning-source-control
+- GitHub, "Building Git infrastructure for agent-scale development": https://blog.github.com/engineering/architecture-optimization/building-git-infrastructure-for-agent-scale-development/
+- OpenAI's Pando (find the original engineering post, "Scaling Git at OpenAI"; a summary is at https://devops.com/openai-kept-git-and-rebuilt-everything-behind-it)
+- Agensh, scaling to 1,024 agents: https://arxiv.org/abs/2609.26781
+- AgentRoom, concurrent agents in a CRDT-backed workspace: https://arxiv.org/pdf/2608.23740
+- ATM, pre-write admission for multi-agent code synthesis: https://arxiv.org/pdf/2607.00041
+- "Position: Multi-Agent Systems Should Prioritize Concurrency Control": https://arxiv.org/pdf/2608.18092
+- "Towards a Science of Scaling Agent Systems": https://arxiv.org/abs/2512.08296
+- AgenticFlict, a dataset of merge conflicts in agent pull requests: https://arxiv.org/pdf/2604.03551
+- Google's Scion orchestration testbed: https://googlecloudplatform.github.io/scion/overview
+
+> For each item you read: what question does it answer, and what does it leave unanswered that matters to you?
+> Which existing benchmark or system is closest to yours? What exactly is different about yours, in one sentence? If the honest answer is "nothing", change the project now.
+> Is there an existing benchmark, dataset or harness you should build on instead of starting from zero? What would you gain and lose?
+> What do these sources disagree about?
+> Search for at least five more sources yourself. What did you find that changes your plan?
+
+| Source | What it shows | What it leaves open | How Trireme differs |
+|--------|---------------|---------------------|----------------------|
+|        |               |                     |                      |
+
+**Your answer:**
+
+**Strong answer:** you can name the closest existing work and state the gap precisely, and a skeptical reader agrees the gap is real.
+
+---
+
+## 6. System overview
+
+> Draw the system as boxes and arrows. Likely components: the environment (a repository and a stream of tasks), the agents, the coordination layer, the landing engine, the recorder and replayer, the scorer, and the viewer. Add, remove or rename as you see fit.
+> For each component: what does it own, what does it take in, what does it put out? What does it explicitly not know about?
+> Where are the interfaces that let you swap one part without touching the others? Which swap matters most (model, coordination strategy, task set)?
+> What is the life of one task, from creation to scored outcome? Walk through it.
+> What state exists, where does it live, and who is allowed to change it?
+
+**Diagram:**
+
+```
+(replace with your diagram)
+```
+
+**Components:**
+
+| Component | Owns | Inputs | Outputs | Does not know about |
+|-----------|------|--------|---------|---------------------|
+|           |      |        |         |                     |
+
+**Strong answer:** someone could build one component from your table without reading the rest of the doc.
+
+---
+
+## 7. Environment and tasks
+
+> What codebase do the agents work on: a synthetic repository you generate, a real open-source project, or both? What are the trade-offs for validity, cost and control?
+> What is a task? Give three examples at different difficulty levels.
+> Where do the tasks come from? How do you make sure they are solvable, and that you can tell automatically whether one was solved?
+> How do conflicts arise? Can you control how often two tasks touch the same code? That control is the main dial of the benchmark, so describe it carefully.
+> What does "main is healthy" mean in this environment? What tests exist and how long do they take?
+> How do you stop agents from succeeding by cheating, for example by deleting tests or special-casing the checker?
+> Could a model have seen your tasks or repository in training? Does that matter for your questions?
+
+**Your answer:**
+
+**Strong answer:** you can state the difficulty dials (for example overlap rate, task size, test duration) and predict what turning each one does.
+
+---
+
+## 8. Coordination strategies under test
+
+> What is the baseline? It should be the simplest thing a reasonable team would do, not a strawman.
+> List the strategies you will compare. For each one, answer the same four questions: how is work claimed, how do agents learn what others are doing, how do changes reach main, and what happens when a change breaks main?
+> Which classical idea does each strategy correspond to (pessimistic locking, optimistic concurrency, a serial queue, speculative execution, something else)? What does the classical literature predict about when each wins?
+> Which strategy is your own contribution, and why do you expect it to beat the baseline?
+> What is the same across all strategies? If anything differs besides the strategy itself, the comparison is unfair. How do you keep it fair?
+
+| Strategy | Claiming work | Sharing state | Landing changes | On breakage | Classical analogue |
+|----------|---------------|---------------|-----------------|-------------|--------------------|
+| Baseline |               |               |                 |             |                    |
+|          |               |               |                 |             |                    |
+|          |               |               |                 |             |                    |
+
+**Strong answer:** for each strategy you can describe a workload where it should win and one where it should lose.
+
+---
+
+## 9. Metrics and scoring
+
+> What is the single primary metric? Why that one? What behaviour would maximise it that you would not want, and how do you guard against that?
+> What are the secondary metrics? Consider changes landed per hour, share of time main is healthy, time to recover after a break, wasted test compute, model spend per landed change, and duplicated work.
+> Define each metric precisely enough that two people would compute the same number from the same recording.
+> How do you account for cost? A strategy that wins by spending five times the tokens is a different result from one that wins at equal cost.
+> How do you count a change that landed, broke main and was reverted?
+> What does a good result look like on one chart? Sketch the axes.
+
+| Metric | Exact definition | Unit | Higher or lower is better | How it can be gamed |
+|--------|------------------|------|---------------------------|---------------------|
+|        |                  |      |                           |                     |
+
+**Strong answer:** the primary metric cannot be improved by an obviously bad strategy, and you show the check that proves it.
+
+---
+
+## 10. Experimental method
+
+> What do you vary (independent variables) and what do you hold fixed? List both.
+> How many runs per configuration? How did you choose that number? What variation do you expect between identical runs, and how will you measure it before drawing any conclusion?
+> Which models will you test? Why those? What happens to your conclusions when a new model comes out?
+> How will you report uncertainty: intervals, repeated seeds, something else? What difference between two strategies is too small for you to claim?
+> What are the threats to validity? Think about synthetic tasks versus real ones, small scale versus large scale, your own tuning favouring your own strategy, and model nondeterminism.
+> What will you decide in advance and write down here, so that you cannot adjust the analysis after seeing the data?
+
+**Independent variables:**
+
+**Held fixed:**
+
+**Runs per configuration and why:**
+
+**Threats to validity and what you do about each:**
+
+**Strong answer:** a reviewer cannot find an easy alternative explanation for your headline result that you have not already addressed.
+
+---
+
+## 11. Determinism, recording and replay
+
+> What exactly gets recorded during a run? Model requests and responses, tool calls, timing, repository state, something else?
+> What does replay give you: an exact re-run without model calls, the ability to change one decision and continue, or only a viewer? Which of these do you need for the first milestone?
+> What are the sources of nondeterminism (model sampling, wall-clock time, concurrency in your own code, the file system)? How do you control each?
+> How do you represent time? Does the simulation run on real time or on a clock you control? What does that choice make easy and hard?
+> How do you know replay is faithful? What test would catch it if it were not?
+> How large is one recording, and how many will you keep?
+
+**Your answer:**
+
+**Strong answer:** you can explain how a recorded run with real model calls is replayed bit-for-bit with none.
+
+---
+
+## 12. Alternatives considered
+
+> List every significant design decision. For each: what options did you consider, which did you choose, why, and what evidence would make you change your mind?
+> Include at least: synthetic versus real repository, real time versus simulated time, building your own agent loop versus using an existing one, the programming language, and where the benchmark runs (laptop, cloud).
+> For at least two decisions, write the argument for the option you rejected as its strongest supporter would.
+
+| Decision | Options | Choice | Why | What would change your mind |
+|----------|---------|--------|-----|-----------------------------|
+|          |         |        |     |                             |
+
+**Strong answer:** a reader who disagrees with a choice can see that you understood their position.
+
+---
+
+## 13. Failure modes and risks
+
+> What are the top five ways this project fails? Think about technical risks (replay is not faithful, tasks are too easy or too hard, results are all noise), cost risks, schedule risks and the risk that someone publishes the same thing first.
+> For each: how likely, how bad, how would you notice early, and what would you do?
+> What is the earliest experiment that could tell you the project is not worth finishing? Do that first.
+
+| Risk | Likelihood | Impact | Early warning | Response |
+|------|------------|--------|---------------|----------|
+|      |            |        |               |          |
+
+**Strong answer:** the riskiest assumption is tested in milestone 1, not milestone 3.
+
+---
+
+## 14. Budget and cost model
+
+> What does one run cost in model spend? Show the arithmetic: agents, tasks, calls per task, tokens per call, price.
+> What does the full experiment grid cost (strategies times agent counts times models times repeats)? Is that within what you are willing to spend?
+> What is the hard cap, and what in the system enforces it?
+> How do recording and replay, smaller models and scripted agents bring the cost down? What do you lose in validity with each?
+> What is your time budget per week, and for how many weeks?
+
+**Your answer:**
+
+**Strong answer:** the estimate is a formula with stated inputs, and there is an enforced spending cap.
+
+---
+
+## 15. Viewer and demo
+
+> What does the viewer show? Sketch the main screen. Candidates: a timeline of main going healthy and broken, one lane per agent, conflicts and reverts marked, a scrubber to replay.
+> What question should a viewer be able to answer in ten seconds of looking?
+> Write the two-minute demo as a script: what do you show first, what is the moment that makes someone lean in, what is the last thing on screen?
+> What can be cut from the viewer without hurting the demo?
+
+**Sketch:**
+
+```
+(replace with your sketch)
+```
+
+**Demo script:**
+
+**Strong answer:** the demo makes the headline result visible without you narrating it.
+
+---
+
+## 16. Milestones
+
+> Define milestone 1 as the smallest thing that runs end to end: a tiny environment, two agents, one strategy, one metric, a recording. What is in it and what is deliberately faked?
+> For each milestone after that: what is added, what is the exit criterion, and how long do you expect it to take?
+> At each milestone, what would you have to show if you stopped there? Every milestone should leave you with something complete.
+> What gets cut if you are two weeks behind?
+
+| Milestone | Scope | Exit criterion | Estimate | Demonstrable result |
+|-----------|-------|----------------|----------|---------------------|
+| M0 | This doc filled in and reviewed | Sections 1 to 14 complete, open questions listed | | |
+| M1 | | | | |
+| M2 | | | | |
+| M3 | | | | |
+
+**Strong answer:** milestone 1 is embarrassingly small and still produces a number.
+
+---
+
+## 17. Division of work: you and the agents
+
+Most of the code will be written by agents. This section decides where your own understanding has to be complete.
+
+> Which module will you write entirely by hand? Pick the one whose correctness the whole project depends on (the deterministic scheduler and the scorer are the usual candidates). Why that one?
+> Which code will you review line by line even though an agent wrote it? What makes a file belong on that list?
+> Which work is fully delegated (scaffolding, the viewer, glue code, test generation)? What check tells you it is right without reading every line?
+> How will you verify agent-written code: tests you wrote, property checks, replay comparisons, a second agent reviewing? What is your rule for when "the tests pass" is not enough?
+> How will you record what you learn about directing agents on this project? Those notes are material for the write-up, since your own build process is an instance of the problem you are studying.
+> For each section of this doc, could you explain it at a whiteboard with no notes? If not, what do you need to learn?
+
+| Area | Written by | Reviewed how | How correctness is checked |
+|------|------------|--------------|----------------------------|
+|      |            |              |                            |
+
+**Strong answer:** there is no part of the result-producing path that you could not explain or rewrite yourself.
+
+---
+
+## 18. Open questions
+
+> List everything you marked "Open" above. For each: who or what could answer it, and by which milestone does it need an answer?
+
+| Question | How it gets answered | Needed by |
+|----------|----------------------|-----------|
+|          |                      |           |
+
+---
+
+## 19. Publishing and policy checklist
+
+- [ ] Checked my employer's policy on personal and open-source projects, and followed its process before making anything public
+- [ ] Confirmed nothing here draws on confidential or proprietary information from my job
+- [ ] Used only personal equipment, accounts and time
+- [ ] Chosen a licence
+- [ ] No keys, tokens or personal data in the repository or in recordings
+- [ ] Decided whether the repository is public, and when
+
+> Is any part of this project close enough to your day job that you should ask before starting, not before publishing?
+
+**Notes:**
+
+---
+
+## 20. Decision log
+
+Add a dated line each time a decision in this doc changes, with the reason.
+
+| Date | Decision | Reason |
+|------|----------|--------|
+| 2026-12-08 | Started the design doc | |
+
+---
+
+## 21. Results and write-up outline
+
+_Fill in after milestone 2._
+
+> What is the headline finding, in one sentence with a number?
+> Which predictions from section 4 were right, and which were wrong? What did you learn from the wrong ones?
+> What are the limits of the result? Where should a reader not generalise?
+> What would you do differently if you started again?
+> What is the next question this work opens?
+
+**Your answer:**
