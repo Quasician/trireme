@@ -5,8 +5,8 @@
 *.pem
 
 # Run recordings and results (decide later what to commit)
-recordings/
-results/
+/recordings/
+/results/
 
 # Dependencies and build output
 node_modules/

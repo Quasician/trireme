@@ -5,3 +5,11 @@ Dated notes on directing agents while building Trireme: what I asked for, what w
 ## 2026-12-08
 
 - Started the design doc. Filled it in section by section with Claude asking questions; most answers chosen from drafts Claude proposed, so each needs a pass in my own words before review.
+
+## 2026-12-08: M1
+
+- Asked Claude to build M1 from the design doc. It built the scripted core in Python: in-memory repository, task generator, CI simulator, virtual clock, recorder, scorer, the batched merge queue and optimistic landing, plus the noise pilot.
+- Replay is driven by the recording: agents' outputs are read back from it, the way recorded model responses will be in phase 2. All pilot runs replayed byte for byte.
+- A determinism test runs the same simulation under two Python hash seeds, to catch set iteration order leaking into the event log.
+- The pilot turned up two things the design doc didn't anticipate: the defect rate, a fixed parameter, decides whether optimistic landing is stable; and both strategies as designed use one of eight CI machines. Both are now open questions.
+- A second agent reviewed the code against the design doc before pushing, as section 17 requires. It confirmed the engine and replay held up, and found that the primary metric could be gamed: a strategy that never tests scored three times the baseline. That and six smaller problems were fixed before the push. Lesson: the reviewer earned its place by attacking the metric with a deliberately bad strategy, which the tests written alongside the code never did.

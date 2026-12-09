@@ -273,7 +273,9 @@ Strategy table (mechanics and the win/lose columns drafted by Claude; to review)
 
 ## 9. Metrics and scoring
 
-**Primary metric:** good changes per hour. A change is good if it landed, passed its task's hidden check, was not flagged by the diff audit, and was never reverted. Changes that broke main and were reverted count against the score in proportion to how long main stayed broken.
+**Primary metric:** good changes per hour. A change is good if it landed, passed its task's hidden check, was not flagged by the diff audit, and was never reverted. Every minute main is broken counts against the score, whatever broke it and whether or not it was reverted.
+
+**Changed after the M1 review:** the first definition charged each reverted change for the time from its landing to its revert. The reviewer showed it could be gamed: a strategy that never tests and never reverts scored three times the baseline, because breakage that is never reverted cost nothing, and overlapping broken periods were charged more than once. A regression test now requires that such a strategy scores below the baseline.
 
 **Cost:** runs go to completion, and model tokens per good change are reported next to the primary metric rather than fixed in advance. Tokens rather than dollars, so results compare fairly across Claude models and the local fallback.
 
@@ -281,14 +283,15 @@ Definitions (exact wording drafted by Claude; to review):
 
 | Metric | Exact definition | Unit | Better | How it can be gamed, and the guard |
 |--------|------------------|------|--------|------------------------------------|
-| Good changes per hour (primary) | (G − P) ÷ H, where G is the number of good changes, H is the run's simulated hours, and P is the revert penalty: for each reverted change, the minutes main stayed broken because of it multiplied by the run's rate of good changes per minute | changes/hour | Higher | Landing trivial changes: tasks are fixed by the workload, so there are none to choose. Landing untested changes: reverts score negative. |
+| Good changes per hour (primary) | (G − P) ÷ H, where G is the number of good changes, H is the run's simulated hours, and P is the breakage penalty: the minutes main was broken during the run, each counted once and including breakage still open at the end, multiplied by the run's rate of good changes per minute. This equals good changes per hour × main health share. | changes/hour | Higher | Landing trivial changes: tasks are fixed by the workload, so there are none to choose. Landing untested changes: broken time costs in proportion, reverted or not; a regression test checks that never testing scores below the baseline. |
 | Main health share | Share of simulated time during which main's full test suite passes | % | Higher | Landing nothing keeps main healthy: always read with the primary metric |
-| Time to recover | Median minutes from main breaking to main healthy again | minutes | Lower | Reverting everything instantly: caught by the primary metric, since reverted changes earn nothing |
-| Wasted CI | Test minutes spent on changes that never landed, or on runs against a base that was already broken | % of all test minutes | Lower | Running fewer tests: each task's hidden check still decides what counts as good |
+| Time to recover | Median minutes from main breaking to main healthy again. Breakage still open at the end counts at its length so far, which makes the median a lower bound; the open length is reported separately | minutes | Lower | Reverting everything instantly: caught by the primary metric, since reverted changes earn nothing |
+| Wasted CI | All of a test's minutes if its base was already broken; otherwise its minutes shared equally across the changes it covers, with the share of changes that didn't end good counted as wasted | % of all test minutes | Lower | Running fewer tests: each task's hidden check still decides what counts as good |
 | Tokens per good change | Total model tokens, input and output, ÷ G | tokens | Lower | Not applicable to scripted runs, which use none |
 | Merge conflicts | Changes that hit a textual conflict when tested or landed | count per 100 changes | Lower | — |
-| Semantic breakage | Changes that merged without conflict but broke main's tests | count per 100 changes | Lower | — |
-| Duplicated work | Tasks attempted by more than one agent, or helpers written twice | count per 100 tasks | Lower | — |
+| Semantic breakage | Changes that merged without conflict and weren't defective, but broke main when they landed, or failed CI alone and were rejected | count per 100 changes | Lower | — |
+| Duplicated work | Tasks attempted by more than one agent at the same time | count per 100 tasks | Lower | — |
+| Rework | Rejections and reverts, each sending a task back to be done again | count per 100 changes | Lower | — |
 
 **Headline chart:** test duration on the horizontal axis, overlap rate on the vertical, each cell shaded by which strategy has the highest good changes per hour, with a contour where optimistic landing overtakes the merge queue.
 
@@ -347,14 +350,16 @@ Definitions (exact wording drafted by Claude; to review):
 | Model sampling | Responses come from the recording on replay; live runs are repeated and reported with intervals |
 | Wall-clock time | Nothing reads the real clock; everything runs on the virtual clock |
 | Real agents running concurrently in real time | The proxy holds each model request until the scheduler releases it in virtual-time order, so the order of events doesn't depend on which container happened to be faster |
-| Ordering in my own code | One scheduler owns the event order; ties broken by a seeded rule |
+| Ordering in my own code | One scheduler owns the event order; events at the same virtual time run in the order they were scheduled, which is deterministic |
 | File system and containers | Fresh container and repository for each run from a fixed image and seed; agents' tool outputs recorded |
 
 **Proof that replay is faithful:** replay each recorded run once and require the new event log to match the original byte for byte, and the scores computed from the replay to equal the original scores.
 
+**How a revert works:** a revert removes the change from every earlier state of main as well as the current one. A later change built on it can then break, and the bisect relies on this: it judges each earlier prefix of main without the culprits already found.
+
 **Main technical risk:** off-the-shelf agent CLIs run in real time and keep their own conversation state. Making them obey a virtual clock, and resuming them from a branch point, depends on the proxy and scheduler above working. Section 13 treats this as the riskiest assumption.
 
-**Recording size:** to be measured in milestone 1.
+**Recording size:** about 120 KB per 8-hour run with 8 scripted agents (measured in M1).
 
 **Strong answer:** you can explain how a recorded run with real model calls is replayed bit-for-bit with none.
 
@@ -519,7 +524,7 @@ Most of the code will be written by agents. This section decides where your own 
 
 **Checks beyond "the tests pass":**
 
-- **Invariant checks on every run.** Examples (drafted by Claude; to review): only the landing engine changes main; no change lands without a test result against some base; every revert names the change it reverts; virtual time never goes backwards; the scorer's totals reconcile with the event log.
+- **Invariant checks on every run.** Examples (drafted by Claude; to review): only the landing engine changes main; no change lands with a textual conflict; every landing names its evidence, either a passed test that contains it or the strategy's declared conflict-only check (optimistic landing lands before testing, so "no change lands untested" can't hold for it); every revert names a landed change and the failed tests that found it; virtual time never goes backwards; the scorer's totals reconcile with the event log.
 - **Replay comparison.** Every run is replayed and must match the original byte for byte, with identical scores.
 - **Second-agent review.** A separate agent reviews each change against this design doc before it merges.
 
@@ -546,9 +551,13 @@ Most of the code will be written by agents. This section decides where your own 
 |----------|----------------------|-----------|
 | Rows and text marked "drafted by Claude; to review" | Read each, rewrite in my own words, or replace | M0 |
 | Is the source table accurate? | Read each source and tick its row; find at least five more sources | M0 |
-| Is the revert penalty in the primary metric right? | Hand-compute it for three tiny runs and check it ranks strategies sensibly | M1 |
-| Should I read the scorer after all, given every number passes through it? | Decide after M1; it is likely a few hundred lines | M1 |
-| What batch size should the baseline use? | Match GitHub merge queue defaults, then test sensitivity in the sweep | M1 |
+| Is the new primary metric right? Charging each broken minute once makes it equal good per hour × health share, close to the "healthy throughput" option rejected in section 9 | Confirm, or choose another penalty | M2 |
+| Should the defect rate be a dial, or calibrated? M1 found it decides whether optimistic landing is stable more than overlap or test duration do | Decide before the M2 sweep; phase 2 can measure real agents' rate | M2 |
+| Should strategies use more than one CI machine at a time? In M1 both use one of eight, while GitHub's merge queue can test several batches at once, so the baseline may be handicapped | Decide with the M2 strategies; the speculative queue is the parallel version of the baseline | M2 |
+| Should agents wait when their submitted work piles up? In M1 most of the baseline's submitted changes are still queued at the end, tested hours after their base | Decide before the M2 sweep | M2 |
+| The "base already broken" part of wasted CI never applies to the M1 strategies, which only test on bases they know are healthy. Keep it? | Revisit with the speculative queue and real agents | M2 |
+| Should I read the scorer after all, given every number passes through it? | It came out at about 150 lines; decide before M2 | M2 |
+| What batch size should the baseline use? M1 used 4; 8 raised throughput by about 14% | Check GitHub merge queue defaults, then test sensitivity in the sweep | M2 |
 | Which two Claude models, and how many runs fit in $100 a month? | Measure tokens per run in the clock spike, then size the grid | M4 |
 | Can I set a spend limit on the linked Console organization as a backstop? | Check the Console once the organization is linked | M4 |
 | Does Google's Scion run on my PC under WSL2? | Install it during the clock spike | M4 |
@@ -588,6 +597,15 @@ Add a dated line each time a decision in this doc changes, with the reason.
 | 2026-12-08 | Branching replay moved to phase 2 | Exact re-run first |
 | 2026-12-08 | Hidden tests added to the diff audit | An audit flags cheating but doesn't prevent it |
 | 2026-12-08 | Licence: MIT; repository private until the policy check | |
+| 2026-12-08 | M1 built in Python; Rust stays in phase 2 | The scheduler that needs Rust is the one holding real agents to virtual time |
+| 2026-12-08 | Fixed in M1: defect rate 5%, 8 CI machines, baseline batch size 4, rework at half the original work time | Starting values; the defect rate and CI usage are now open questions |
+| 2026-12-08 | Semantic breakage counted by an oracle at submission: would the change break main as it stood then | The scorer needs ground truth it can read from the recording |
+| 2026-12-08 | Optimistic landing gained a parallel_probes option (default 1, as designed) | M1 showed serial bisecting is slow; the option lets M2 test the alternative |
+| 2026-12-08 | Repeats for scripted runs: 30 seeds per configuration | M1 pilot: about 25 seeds needed to clear the 20% bar |
+| 2026-12-08 | Primary metric charges each broken minute once, including breakage never reverted (section 9) | M1 review: the first definition let a never-testing strategy beat the baseline |
+| 2026-12-08 | Time to recover counts breakage still open at the end; semantic breakage counted at landing; wasted CI shared across a test's changes; duplicated work means concurrent attempts, and rework is reported separately | M1 review found each original measure misleading |
+| 2026-12-08 | Not modelled in M1: the diff audit (scripted agents never touch tests), hidden checks (a change's check is its defect flag), flaky tests | They arrive with real agents in phase 2 |
+| 2026-12-08 | Agents never wait for their changes to land, so the queue can grow without limit | A workload choice to revisit: real agents may wait, or a team may cap work in progress |
 
 ---
 
