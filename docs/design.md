@@ -333,14 +333,27 @@ Definitions (exact wording drafted by Claude; to review):
 
 ## 11. Determinism, recording and replay
 
-> What exactly gets recorded during a run? Model requests and responses, tool calls, timing, repository state, something else?
-> What does replay give you: an exact re-run without model calls, the ability to change one decision and continue, or only a viewer? Which of these do you need for the first milestone?
-> What are the sources of nondeterminism (model sampling, wall-clock time, concurrency in your own code, the file system)? How do you control each?
-> How do you represent time? Does the simulation run on real time or on a clock you control? What does that choice make easy and hard?
-> How do you know replay is faithful? What test would catch it if it were not?
-> How large is one recording, and how many will you keep?
+**What gets recorded:** every model request and response, with its latency, captured by a recording proxy that each agent's model API address points at. This works with any agent CLI in Google's Scion without changing the agent. The recorder also logs every tool call, claim, intent, test request and result, land and revert, each stamped with virtual time and the run's seeds.
 
-**Your answer:**
+**What replay gives by milestone 1:** an exact re-run with no model calls, and branching: change one decision mid-run, such as the landing strategy, and continue with live model calls from that point.
+
+**Time:** a virtual clock everywhere. Model calls take their recorded latency and tests take their configured duration in virtual time, so replay is exact and runs with scripted and real agents are directly comparable.
+
+**Sources of nondeterminism and their control** (drafted by Claude; to review):
+
+| Source | Control |
+|--------|---------|
+| Model sampling | Responses come from the recording on replay; live runs are repeated and reported with intervals |
+| Wall-clock time | Nothing reads the real clock; everything runs on the virtual clock |
+| Real agents running concurrently in real time | The proxy holds each model request until the scheduler releases it in virtual-time order, so the order of events doesn't depend on which container happened to be faster |
+| Ordering in my own code | One scheduler owns the event order; ties broken by a seeded rule |
+| File system and containers | Fresh container and repository for each run from a fixed image and seed; agents' tool outputs recorded |
+
+**Proof that replay is faithful:** replay each recorded run once and require the new event log to match the original byte for byte, and the scores computed from the replay to equal the original scores.
+
+**Main technical risk:** off-the-shelf agent CLIs run in real time and keep their own conversation state. Making them obey a virtual clock, and resuming them from a branch point, depends on the proxy and scheduler above working. Section 13 treats this as the riskiest assumption.
+
+**Recording size:** to be measured in milestone 1.
 
 **Strong answer:** you can explain how a recorded run with real model calls is replayed bit-for-bit with none.
 
