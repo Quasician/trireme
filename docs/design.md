@@ -235,7 +235,7 @@ Held fixed in version one: dependency density and flaky-test rate.
 
 **Main is healthy** when the full test suite passes on main's current head. The scorer computes this from the recording; it is not taken from agents' own claims.
 
-**Cheating:** a diff audit in the scorer flags any change that touches tests, test config or the checker, and flagged changes don't count as landed. Open question: an audit flags cheating after the fact but doesn't prevent it, so section 13 asks whether hidden tests are also needed.
+**Cheating:** two guards. Each task's check runs from hidden tests kept outside the agents' view, so an agent can't edit or special-case them. A diff audit in the scorer also flags any change that touches visible tests, test config or the checker, and flagged changes don't count as good.
 
 **Training-data contamination:** generated tasks on a generated repository can't have been seen in training. The real project might have been, which matters little here, because the questions concern landing behaviour rather than whether an agent can solve a task.
 
@@ -272,7 +272,7 @@ Strategy table (mechanics and the win/lose columns drafted by Claude; to review)
 
 ## 9. Metrics and scoring
 
-**Primary metric:** good changes per hour. A change is good if it landed, passed its task's automatic check, was not flagged by the diff audit, and was never reverted. Changes that broke main and were reverted count against the score in proportion to how long main stayed broken.
+**Primary metric:** good changes per hour. A change is good if it landed, passed its task's hidden check, was not flagged by the diff audit, and was never reverted. Changes that broke main and were reverted count against the score in proportion to how long main stayed broken.
 
 **Cost:** runs go to completion, and cost per good change is reported next to the primary metric rather than fixed in advance.
 
@@ -283,7 +283,7 @@ Definitions (exact wording drafted by Claude; to review):
 | Good changes per hour (primary) | (G − P) ÷ H, where G is the number of good changes, H is the run's simulated hours, and P is the revert penalty: for each reverted change, the minutes main stayed broken because of it multiplied by the run's rate of good changes per minute | changes/hour | Higher | Landing trivial changes: tasks are fixed by the workload, so there are none to choose. Landing untested changes: reverts score negative. |
 | Main health share | Share of simulated time during which main's full test suite passes | % | Higher | Landing nothing keeps main healthy: always read with the primary metric |
 | Time to recover | Median minutes from main breaking to main healthy again | minutes | Lower | Reverting everything instantly: caught by the primary metric, since reverted changes earn nothing |
-| Wasted CI | Test minutes spent on changes that never landed, or on runs against a base that was already broken | % of all test minutes | Lower | Running fewer tests: each task's automatic check still decides what counts as good |
+| Wasted CI | Test minutes spent on changes that never landed, or on runs against a base that was already broken | % of all test minutes | Lower | Running fewer tests: each task's hidden check still decides what counts as good |
 | Cost per good change | Total model spend ÷ G | dollars | Lower | Not applicable to scripted runs, which cost nothing |
 | Merge conflicts | Changes that hit a textual conflict when tested or landed | count per 100 changes | Lower | — |
 | Semantic breakage | Changes that merged without conflict but broke main's tests | count per 100 changes | Lower | — |
@@ -335,7 +335,7 @@ Definitions (exact wording drafted by Claude; to review):
 
 **What gets recorded:** every model request and response, with its latency, captured by a recording proxy that each agent's model API address points at. This works with any agent CLI in Google's Scion without changing the agent. The recorder also logs every tool call, claim, intent, test request and result, land and revert, each stamped with virtual time and the run's seeds.
 
-**What replay gives by milestone 1:** an exact re-run with no model calls, and branching: change one decision mid-run, such as the landing strategy, and continue with live model calls from that point.
+**What replay gives:** by milestone 1, an exact re-run with no model calls. Branching, changing one decision mid-run such as the landing strategy and continuing with live model calls from that point, follows in milestone 2 once exact re-run is proven.
 
 **Time:** a virtual clock everywhere. Model calls take their recorded latency and tests take their configured duration in virtual time, so replay is exact and runs with scripted and real agents are directly comparable.
 
@@ -390,13 +390,14 @@ Why I still chose two backends: the headline sweep needs thousands of runs. To a
 
 ## 13. Failure modes and risks
 
-> What are the top five ways this project fails? Think about technical risks (replay is not faithful, tasks are too easy or too hard, results are all noise), cost risks, schedule risks and the risk that someone publishes the same thing first.
-> For each: how likely, how bad, how would you notice early, and what would you do?
-> What is the earliest experiment that could tell you the project is not worth finishing? Do that first.
+Likelihood, warning and response drafted by Claude; to review.
 
 | Risk | Likelihood | Impact | Early warning | Response |
 |------|------------|--------|---------------|----------|
-|      |            |        |               |          |
+| Virtual clock fails: agent CLIs in Scion can't be held to virtual-time order, or replayed exactly | Medium | High: exact replay and fair comparison both depend on it | The clock spike below fails to replay two agents byte for byte | Fall back to the thin agent runner from section 12, which is deterministic by construction |
+| All noise: run-to-run spread is larger than the differences between strategies | Medium | High: no result to claim | The noise pilot's 95% interval is wider than 20% of good changes per hour | Increase repeats if affordable; otherwise lean on scripted sweeps, where noise is controlled, and report real-model runs as a smaller confirmation |
+
+**First experiment: the clock spike.** A few days proving the recording proxy can hold two Claude Code agents to virtual-time order, and that a recorded run replays byte for byte. Everything else depends on it, so it comes before the harness. The noise pilot follows as soon as the harness can run one configuration.
 
 **Strong answer:** the riskiest assumption is tested in milestone 1, not milestone 3.
 
